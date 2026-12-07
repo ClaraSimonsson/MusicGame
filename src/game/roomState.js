@@ -51,8 +51,8 @@ export function createRoomState({ id, cardsToWin = 10 }) {
   if (typeof id !== 'string' || id.length === 0) {
     throw new Error('A room needs an id.');
   }
-  if (!Number.isInteger(cardsToWin) || cardsToWin < 2) {
-    throw new Error('The winning target must be at least two cards.');
+  if (!Number.isInteger(cardsToWin) || cardsToWin < 1) {
+    throw new Error('The winning target must be at least one earned card.');
   }
 
   return {
@@ -100,7 +100,7 @@ export function revealSeedSong(room, song) {
     playedSongIds: [...room.playedSongIds, song.id],
     teams: room.teams.map(team => ({
       ...copyTeam(team),
-      timeline: [{ ...song, secured: true }],
+      timeline: [{ ...song, secured: true, seed: true }],
     })),
   };
 }
@@ -185,7 +185,8 @@ export function secureStreak(room) {
   const teamId = room.result.teamId;
   const team = room.teams.find(candidate => candidate.id === teamId);
   const timeline = team.timeline.map(card => ({ ...card, secured: true }));
-  const won = timeline.length >= room.cardsToWin;
+  const earnedCards = timeline.filter(card => card.secured && !card.seed).length;
+  const won = earnedCards >= room.cardsToWin;
 
   return {
     ...copyRoom(room),
@@ -234,12 +235,13 @@ export function getPublicRoomState(room) {
     teams: room.teams.map(team => ({
       id: team.id,
       name: team.name,
-      timeline: team.timeline.map(({ id, title, artist, year, secured }) => ({
+      timeline: team.timeline.map(({ id, title, artist, year, secured, seed }) => ({
         id,
         title,
         artist,
         year,
         secured,
+        seed: Boolean(seed),
       })),
     })),
   };

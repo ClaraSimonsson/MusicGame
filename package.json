@@ -1,58 +1,32 @@
 {
   "name": "music_game",
-  "version": "0.1.0",
-  "private": false,
-  "dependencies": {
-    "@testing-library/jest-dom": "^5.17.0",
-    "@testing-library/react": "^13.4.0",
-    "@testing-library/user-event": "^13.5.0",
-    "body-parser": "^1.20.2",
-    "bootstrap": "^5.3.2",
-    "http-proxy-middleware": "^2.0.6",
-    "react": "^18.2.0",
-    "react-bootstrap": "^2.9.0",
-    "react-confetti": "^6.1.0",
-    "react-dom": "^18.2.0",
-    "react-scripts": "5.0.1",
-    "react-spotify-web-playback-sdk": "^3.0.2",
-    "sass": "^1.69.4",
-    "spotify-web-api-js": "^1.5.2",
-    "web-vitals": "^2.1.4"
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
   },
   "scripts": {
-    "start": "react-scripts start",
-    "build": "react-scripts build",
-    "test": "react-scripts test",
-    "eject": "react-scripts eject",
-    "server": "node server",
-    "dev": "run-p server start",
-    "predeploy": "npm run build",
-    "deploy": "gh-pages -d build"
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "deploy": "npm run build && wrangler deploy --config dist/worker/wrangler.json"
   },
-  "eslintConfig": {
-    "extends": [
-      "react-app",
-      "react-app/jest"
-    ]
-  },
-  "browserslist": {
-    "production": [
-      ">0.2%",
-      "not dead",
-      "not op_mini all"
-    ],
-    "development": [
-      "last 1 chrome version",
-      "last 1 firefox version",
-      "last 1 safari version"
-    ]
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
-    "dotenv": "^16.3.1",
-    "express": "^4.18.2",
-    "gh-pages": "^6.0.0",
-    "npm-run-all": "^4.1.5",
-    "request": "^2.88.2"
+    "@cloudflare/vite-plugin": "^1.72.1",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.0",
+    "@testing-library/user-event": "^14.6.1",
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^31.0.1",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.1"
   }
 }

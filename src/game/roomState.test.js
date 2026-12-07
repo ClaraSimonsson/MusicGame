@@ -69,9 +69,21 @@ test('equal-year cards can be placed adjacent to one another', () => {
   expect(room.teams[0].timeline.map(card => card.year)).toEqual([1980, 1980]);
 });
 
-test('the seed counts toward the host-selected win target', () => {
+test('the seed does not count toward the host-selected win target', () => {
   let room = startTurn(roomWithSeed(2), song('winner', 1990));
   room = submitPlacement(room, { teamId: 'team-a', insertionIndex: 1 });
+  room = secureStreak(room);
+
+  expect(room.phase).toBe('result');
+  expect(room.winnerTeamId).toBeNull();
+  room = startTurn(room, song('winner-two', 2000));
+  room = submitPlacement(room, { teamId: 'team-b', insertionIndex: 1 });
+  room = secureStreak(room);
+
+  expect(room.phase).toBe('result');
+  expect(room.winnerTeamId).toBeNull();
+  room = startTurn(room, song('winner-three', 2000));
+  room = submitPlacement(room, { teamId: 'team-a', insertionIndex: 2 });
   room = secureStreak(room);
 
   expect(room.phase).toBe('finished');
