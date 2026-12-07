@@ -1,0 +1,79 @@
+import {
+  addTeam,
+  continueTurn,
+  createRoomState,
+  getPublicRoomState,
+  revealSeedSong,
+  secureStreak,
+  startTurn,
+  submitPlacement,
+} from './roomState';
+
+const song = (id, year) => ({
+  id,
+  title: `Song ${id}`,
+  artist: `Artist ${id}`,
+  year,
+});
+
+function roomWithSeed(cardsToWin = 10) {
+  let room = createRoomState({ id: 'room-1', cardsToWin });
+  room = addTeam(room, { id: 'team-a', name: 'Team A' });
+  room = addTeam(room, { id: 'team-b', name: 'Team B' });
+  return revealSeedSong(room, song('seed', 1980));
+}
+
+test('the answer stays private until a placement is submitted', () => {
+  const room = startTurn(roomWithSeed(), song('hidden', 1990));
+
+  expect(room.currentSong.title).toBe('Song hidden');
+  expect(getPublicRoomState(room)).not.toHaveProperty('currentSong');
+  expect(getPublicRoomState(room).result).toBeNull();
+
+  const revealed = submitPlacement(room, { teamId: 'team-a', insertionIndex: 1 });
+  expect(getPublicRoomState(revealed).result.song.title).toBe('Song hidden');
+});
+
+test('correct placements build a streak; securing commits it and ends the turn', () => {
+  let room = startTurn(roomWithSeed(), song('first', 1990));
+  room = submitPlacement(room, { teamId: 'team-a', insertionIndex: 1 });
+  room = continueTurn(room, song('second', 1985));
+  room = submitPlacement(room, { teamId: 'team-a', insertionIndex: 1 });
+
+  expect(room.teams[0].timeline.map(card => card.year)).toEqual([1980, 1985, 1990]);
+  expect(room.teams[0].timeline.filter(card => !card.secured)).toHaveLength(2);
+
+  room = secureStreak(room);
+  expect(room.teams[0].timeline.every(card => card.secured)).toBe(true);
+  expect(room.activeTeamId).toBe('team-b');
+});
+
+test('an incorrect placement reveals the answer, discards the streak, and passes the turn', () => {
+  let room = startTurn(roomWithSeed(), song('first', 1990));
+  room = submitPlacement(room, { teamId: 'team-a', insertionIndex: 1 });
+  room = continueTurn(room, song('wrong', 1970));
+  room = submitPlacement(room, { teamId: 'team-a', insertionIndex: 2 });
+
+  expect(room.result.correct).toBe(false);
+  expect(room.result.song.id).toBe('wrong');
+  expect(room.result.lostStreak.map(card => card.id)).toEqual(['first']);
+  expect(room.teams[0].timeline.map(card => card.id)).toEqual(['seed']);
+  expect(room.activeTeamId).toBe('team-b');
+});
+
+test('equal-year cards can be placed adjacent to one another', () => {
+  let room = startTurn(roomWithSeed(), song('same-year', 1980));
+  room = submitPlacement(room, { teamId: 'team-a', insertionIndex: 0 });
+
+  expect(room.result.correct).toBe(true);
+  expect(room.teams[0].timeline.map(card => card.year)).toEqual([1980, 1980]);
+});
+
+test('the seed counts toward the host-selected win target', () => {
+  let room = startTurn(roomWithSeed(2), song('winner', 1990));
+  room = submitPlacement(room, { teamId: 'team-a', insertionIndex: 1 });
+  room = secureStreak(room);
+
+  expect(room.phase).toBe('finished');
+  expect(room.winnerTeamId).toBe('team-a');
+});
