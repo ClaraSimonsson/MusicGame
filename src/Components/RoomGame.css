@@ -11,6 +11,43 @@
   box-sizing: border-box;
 }
 
+.confetti-burst {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.confetti-piece {
+  position: absolute;
+  top: -1rem;
+  left: var(--confetti-x);
+  width: 0.55rem;
+  height: 0.85rem;
+  border-radius: var(--confetti-radius);
+  background: var(--confetti-color);
+  opacity: 0;
+  animation: confetti-fall var(--confetti-duration) var(--confetti-delay) ease-in forwards;
+}
+
+@keyframes confetti-fall {
+  8% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--confetti-drift), 110vh, 0) rotate(var(--confetti-rotation));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confetti-piece {
+    animation: none;
+  }
+}
+
 .landing-panel,
 .host-layout,
 .team-layout {
@@ -68,7 +105,6 @@
 .reveal-panel {
   padding: 1.25rem;
   border: 1px solid #403a44;
-  border-radius: 1rem;
   background: rgba(31, 28, 31, 0.94);
 }
 
@@ -203,6 +239,11 @@
   color: #ded7cf;
 }
 
+.release-source {
+  color: #bfb4a8;
+  font-size: 0.8em;
+}
+
 .host-playback {
   position: sticky;
   top: 1rem;
@@ -328,7 +369,6 @@
   overflow: hidden;
   padding: 0.6rem;
   border: 1px solid #5b4c6a;
-  border-radius: 0.7rem;
   background: #28212e;
 }
 
@@ -412,7 +452,6 @@
   margin: 0 auto 1rem;
   padding: 0.85rem 1rem;
   border: 1px solid #9c4a4a;
-  border-radius: 0.7rem;
   background: #321d1d;
 }
 

@@ -9,15 +9,30 @@ Use Node.js 22.12 or newer.
 ```sh
 npm install
 cp .env.example .env
-cp .dev.vars.example .dev.vars
 npm run dev
 ```
 
-Set `VITE_SPOTIFY_CLIENT_ID` in `.env` and `DISCOGS_TOKEN` in `.dev.vars`. Register both `http://localhost:5173/auth/callback` and the deployed `/auth/callback` URL as Spotify redirect URIs. The Spotify client ID is public; do not put a Spotify client secret in the client app.
+Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), select Web Playback SDK if asked which products you'll use, then open its settings and copy its **Client ID** (not the Client Secret) into `.env`:
+
+```env
+VITE_SPOTIFY_CLIENT_ID=your-client-id-from-the-dashboard
+```
+
+Add this exact redirect URI to the Spotify app's **Redirect URIs**:
+
+```text
+http://127.0.0.1:5173/auth/callback
+```
+
+Run `npm run dev` and open the printed `127.0.0.1` address; Spotify does not accept `localhost` for this local redirect. For production, register `https://your-deployed-host/auth/callback` as well. Restart Vite after changing `.env`. The Client ID is public and is embedded in the browser build; never put the Client Secret there. The host needs a Spotify Premium account for Web Playback SDK playback.
+
+The host authorization requests `streaming`, `user-read-email`, `user-read-private`, and `user-modify-playback-state`. If playback reports invalid token scopes after a permission change, use **Reconnect Spotify** in the host controls and approve the updated permissions.
 
 The host connects a Spotify Premium account and plays the playlist configured in `src/Components/RoomGame.jsx`. Teams join with the room code on their own devices. The first song is revealed to all teams as their shared seed card; it does not count toward the host-selected win target.
 
-Discogs is queried by the Worker when a song enters the room. It only accepts exact artist/title matches with a single release year. If a track cannot be matched or Discogs returns conflicting years, add a reviewed correction keyed by Spotify track ID to `RELEASE_YEAR_OVERRIDES` in `wrangler.jsonc` (or `.dev.vars` locally). The game does not silently substitute Spotify's album date.
+Release years come from Spotify's track endpoint. If that catalog track is classified as a single, its single release date is used; otherwise the date of its attached album is used. Discogs lookup is disabled for now, and the app does not search for other Spotify versions of the track.
+
+Spotify track IDs are excluded across all rooms for 24 hours after a song is accepted into a room. A duplicate may still play before the game rejects it, because Spotify controls playlist playback.
 
 ## Checks and deployment
 
@@ -27,7 +42,7 @@ npm run build
 npm run preview
 ```
 
-The Vite Cloudflare plugin runs the Worker and Durable Objects locally. For deployment, log in with `npx wrangler login`, set the production secret with `npx wrangler secret put DISCOGS_TOKEN`, configure the Spotify client ID as a Vite build variable, then run:
+The Vite Cloudflare plugin runs the Worker and Durable Objects locally. For deployment, log in with `npx wrangler login`, configure the Spotify client ID as a Vite build variable, then run:
 
 ```sh
 npm run deploy

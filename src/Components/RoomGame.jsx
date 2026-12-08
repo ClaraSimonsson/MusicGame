@@ -4,11 +4,12 @@ import {
   getSpotifyAccessToken,
   startSpotifyLogin,
 } from '../game/spotifyAuth';
+import { getSpotifyTrackRelease } from '../game/spotifyCatalog';
 import { connectRoom, createRoom, getRoomState, joinRoom, roomAction } from '../game/roomApi';
 import './RoomGame.css';
 
 const SESSION_KEY = 'music-game-room';
-const PLAYLIST_URI = 'spotify:playlist:5mQVbkcILLiU2aqVOplsMy';
+const PLAYLIST_URI = 'spotify:playlist:6AkPSXrefOXADb7onndgvp';
 
 function readSession() {
   try {
@@ -30,9 +31,20 @@ function RoomGame() {
   const [spotifyToken, setSpotifyToken] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [celebrationKey, setCelebrationKey] = useState(0);
+  const [showConfetti, setShowConfetti] = useState(false);
   const [cardsToWin, setCardsToWin] = useState(10);
   const [roomCode, setRoomCode] = useState('');
   const [teamName, setTeamName] = useState('');
+  const previousRoomPhase = useRef(null);
+  const confettiTimer = useRef(null);
+
+  const celebrate = useCallback(() => {
+    setCelebrationKey(key => key + 1);
+    setShowConfetti(true);
+    window.clearTimeout(confettiTimer.current);
+    confettiTimer.current = window.setTimeout(() => setShowConfetti(false), 3200);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -48,6 +60,15 @@ function RoomGame() {
     initialize();
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (roomState?.phase === 'ready' && previousRoomPhase.current === 'lobby') {
+      celebrate();
+    }
+    previousRoomPhase.current = roomState?.phase ?? null;
+  }, [roomState?.phase, celebrate]);
+
+  useEffect(() => () => window.clearTimeout(confettiTimer.current), []);
 
   useEffect(() => {
     if (!session) return undefined;
@@ -87,6 +108,7 @@ function RoomGame() {
       saveSession(hostSession);
       setRoomState(result.state);
       setSession(hostSession);
+      celebrate();
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -129,6 +151,7 @@ function RoomGame() {
 
   return (
     <main className="room-app">
+      {showConfetti && <ConfettiBurst celebrationKey={celebrationKey} />}
       {error && <div className="room-error" role="alert">{error}</div>}
       {!session ? (
         <Landing
@@ -164,6 +187,44 @@ function RoomGame() {
         />
       )}
     </main>
+  );
+}
+
+const confettiColors = ['#b89bec', '#f4c95d', '#63d2b4', '#ff7892', '#f7f3ed'];
+const confettiPieces = Array.from({ length: 48 }, (_, index) => ({
+  x: `${(index * 37) % 100}%`,
+  delay: `${(index % 12) * 55}ms`,
+  duration: `${2100 + (index % 8) * 140}ms`,
+  drift: `${((index * 17) % 161) - 80}px`,
+  rotation: `${180 + ((index * 31) % 540)}deg`,
+  color: confettiColors[index % confettiColors.length],
+  radius: index % 4 === 0 ? '50%' : '2px',
+}));
+
+function ConfettiBurst({ celebrationKey }) {
+  return (
+    <div
+      className="confetti-burst"
+      data-testid="confetti-burst"
+      data-celebration={celebrationKey}
+      aria-hidden="true"
+    >
+      {confettiPieces.map((piece, index) => (
+        <span
+          className="confetti-piece"
+          key={`${celebrationKey}-${index}`}
+          style={{
+            '--confetti-x': piece.x,
+            '--confetti-delay': piece.delay,
+            '--confetti-duration': piece.duration,
+            '--confetti-drift': piece.drift,
+            '--confetti-rotation': piece.rotation,
+            '--confetti-color': piece.color,
+            '--confetti-radius': piece.radius,
+          }}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -250,7 +311,7 @@ function HostRoom({
             <div className="host-action-card">
               <h2>Waiting for teams</h2>
               <p>Share room code <strong>{session.code}</strong>. Each team joins on its own device.</p>
-              <p>At least two teams must join before starting the shared seed round.</p>
+              <p>You can start with one team for testing. Teams cannot join after the seed round starts.</p>
             </div>
           )}
           {state.phase === 'ready' && (
@@ -277,6 +338,11 @@ function HostRoom({
             <section className="setup-card">
               <h2>Connect Spotify</h2>
               <p>The host device needs an eligible Spotify Premium account to play songs.</p>
+              <p>
+                Set the Spotify app Client ID in <code>.env</code> and register this redirect URI:
+                <br />
+                <code>{window.location.origin}/auth/callback</code>
+              </p>
               <button className="primary-button" onClick={onConnectSpotify}>Connect Spotify</button>
             </section>
           ) : (
@@ -286,6 +352,7 @@ function HostRoom({
               pendingHostAction={pendingHostAction}
               updateState={updateState}
               clearPendingAction={clearPendingAction}
+              onReconnectSpotify={onConnectSpotify}
             />
           )}
         </aside>
@@ -300,6 +367,7 @@ function HostSpotify({
   pendingHostAction,
   updateState,
   clearPendingAction,
+  onReconnectSpotify,
 }) {
   return (
     <HostPlayer
@@ -308,6 +376,7 @@ function HostSpotify({
       pendingHostAction={pendingHostAction}
       updateState={updateState}
       clearPendingAction={clearPendingAction}
+      onReconnectSpotify={onReconnectSpotify}
     />
   );
 }
@@ -318,6 +387,7 @@ function HostPlayer({
   pendingHostAction,
   updateState,
   clearPendingAction,
+  onReconnectSpotify,
 }) {
   const [player, setPlayer] = useState(null);
   const [deviceId, setDeviceId] = useState(null);
@@ -364,7 +434,12 @@ function HostPlayer({
         if (active) setPlayerError(error.message);
       });
       sdkPlayer.addListener('authentication_error', error => {
-        if (active) setPlayerError(error.message);
+        if (!active) return;
+        setPlayerError(
+          error.message.toLowerCase().includes('invalid token scopes')
+            ? 'Spotify did not grant the required playback permissions. Reconnect Spotify to approve them.'
+            : error.message
+        );
       });
       sdkPlayer.addListener('account_error', error => {
         if (active) setPlayerError(error.message);
@@ -407,11 +482,15 @@ function HostPlayer({
 
   const sendCurrentTrack = useCallback(async (action, track) => {
     try {
+      const accessToken = await getSpotifyAccessToken();
+      if (!accessToken) throw new Error('Spotify authorization expired. Reconnect Spotify.');
+      const release = await getSpotifyTrackRelease(track.id, accessToken);
       const song = {
         id: track.id,
         title: track.name,
         artist: track.artists.map(artist => artist.name).join(', '),
         spotifyUri: track.uri,
+        ...release,
       };
       const result = await roomAction(session.code, session.token, action, { song });
       if (result.state) updateState(result.state);
@@ -496,7 +575,7 @@ function HostPlayer({
             <button
               className="primary-button"
               onClick={startSeed}
-              disabled={state.teams.length < 2 || Boolean(queuedTrack)}
+              disabled={state.teams.length < 1 || Boolean(queuedTrack)}
             >
               Start shared seed song
             </button>
@@ -518,6 +597,7 @@ function HostPlayer({
           <div className="playback-buttons">
             <button className="quiet-button" onClick={() => player?.pause()}>Pause</button>
             <button className="quiet-button" onClick={() => player?.resume()}>Resume</button>
+            <button className="quiet-button" onClick={onReconnectSpotify}>Reconnect Spotify</button>
           </div>
         </>
       )}
@@ -623,7 +703,10 @@ function RevealPanel({ state }) {
       <section className="reveal-panel seed-reveal">
         <p className="eyebrow">Shared seed song</p>
         <h2>{state.seedSong.title}</h2>
-        <p>{state.seedSong.artist} · {state.seedSong.year}</p>
+        <p>
+          {state.seedSong.artist} · {state.seedSong.year}
+          <span className="release-source"> ({releaseSourceLabel(state.seedSong)})</span>
+        </p>
       </section>
     ) : null;
   }
@@ -631,9 +714,16 @@ function RevealPanel({ state }) {
     <section className={`reveal-panel ${result.correct ? 'correct' : 'incorrect'}`}>
       <p className="eyebrow">{result.correct ? 'Correct placement' : 'Incorrect placement'}</p>
       <h2>{result.song.title}</h2>
-      <p>{result.song.artist} · {result.song.year}</p>
+      <p>
+        {result.song.artist} · {result.song.year}
+        <span className="release-source"> ({releaseSourceLabel(result.song)})</span>
+      </p>
     </section>
   );
+}
+
+function releaseSourceLabel(song) {
+  return song.yearSource === 'spotify-single' ? 'Spotify single' : 'Spotify album';
 }
 
 function TeamScoreboard({ state }) {

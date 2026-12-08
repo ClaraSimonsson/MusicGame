@@ -13,6 +13,10 @@
       {
         "name": "GAME_ROOMS",
         "class_name": "GameRoom"
+      },
+      {
+        "name": "PLAYED_SONGS",
+        "class_name": "PlayedSongRegistry"
       }
     ]
   },
@@ -20,9 +24,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["GameRoom"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["PlayedSongRegistry"]
     }
-  ],
-  "vars": {
-    "RELEASE_YEAR_OVERRIDES": "{}"
-  }
+  ]
 }

@@ -1,8 +1,13 @@
-const CLIENT_ID = import.meta.env.VITE_SPOTIFY_CLIENT_ID;
+import { isValidSpotifyClientId } from './spotifyClientId';
+
+const CLIENT_ID = import.meta.env.VITE_SPOTIFY_CLIENT_ID?.trim();
 const REDIRECT_URI = `${window.location.origin}/auth/callback`;
+const CLIENT_ID_ERROR =
+  'Spotify Client ID is missing or malformed. Copy the Client ID (not the Client Secret) from your Spotify Developer Dashboard into VITE_SPOTIFY_CLIENT_ID in .env, then restart Vite.';
 const SCOPES = [
   'streaming',
-  'user-read-playback-state',
+  'user-read-email',
+  'user-read-private',
   'user-modify-playback-state',
 ];
 
@@ -18,9 +23,7 @@ function randomValue(size = 32) {
 }
 
 export async function startSpotifyLogin() {
-  if (!CLIENT_ID) {
-    throw new Error('Set VITE_SPOTIFY_CLIENT_ID before connecting Spotify.');
-  }
+  if (!isValidSpotifyClientId(CLIENT_ID)) throw new Error(CLIENT_ID_ERROR);
 
   const verifier = randomValue(64);
   const state = randomValue(24);
@@ -50,7 +53,7 @@ export async function completeSpotifyLogin() {
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
   if (!code && !state) return null;
-  if (!CLIENT_ID) throw new Error('Set VITE_SPOTIFY_CLIENT_ID before connecting Spotify.');
+  if (!isValidSpotifyClientId(CLIENT_ID)) throw new Error(CLIENT_ID_ERROR);
   if (!code || !state || state !== sessionStorage.getItem('spotify_oauth_state')) {
     throw new Error('Spotify authorization state did not match. Please try again.');
   }
@@ -97,7 +100,8 @@ export async function getSpotifyAccessToken() {
   if (accessToken && expiresAt > Date.now() + 60_000) return accessToken;
 
   const refreshToken = sessionStorage.getItem('spotify_refresh_token');
-  if (!refreshToken || !CLIENT_ID) return null;
+  if (!refreshToken) return null;
+  if (!isValidSpotifyClientId(CLIENT_ID)) throw new Error(CLIENT_ID_ERROR);
   const response = await fetch('https://accounts.spotify.com/api/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

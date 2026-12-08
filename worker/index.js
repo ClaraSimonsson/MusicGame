@@ -8,6 +8,9 @@ import {
   startTurn,
   submitPlacement,
 } from '../src/game/roomState.js';
+import { PlayedSongRegistry } from './playedSongRegistry.js';
+
+export { PlayedSongRegistry };
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -32,116 +35,27 @@ function makeRoomCode() {
   return Array.from(bytes, byte => alphabet[byte % alphabet.length]).join('');
 }
 
-function normalize(value) {
-  return value
-    .normalize('NFKD')
-    .replace(/\p{Diacritic}/gu, '')
-    .toLowerCase()
-    .replace(/&/g, 'and')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
-
-function scoreDiscogsTitle(resultTitle, artist, title) {
-  const parts = resultTitle.split(' - ');
-  if (parts.length < 2) return 0;
-
-  const resultArtist = normalize(parts.shift());
-  const resultSong = normalize(parts.join(' - '));
-  const wantedArtist = normalize(artist);
-  const wantedSong = normalize(title);
-
-  const artistScore = resultArtist === wantedArtist ? 4 : 0;
-  const titleScore = resultSong === wantedSong ? 4 : 0;
-  return artistScore + titleScore;
-}
-
-async function discogsYear(song, env) {
-  let overrides;
-  try {
-    overrides = env.RELEASE_YEAR_OVERRIDES
-      ? JSON.parse(env.RELEASE_YEAR_OVERRIDES)
-      : {};
-  } catch {
-    throw new Error('RELEASE_YEAR_OVERRIDES must contain valid JSON.');
-  }
-
-  const overrideYear = overrides[song.id];
-  if (Number.isInteger(overrideYear) && overrideYear > 0) {
-    return { year: overrideYear, source: 'override' };
-  }
-  if (!env.DISCOGS_TOKEN) {
-    throw new Error('Discogs is not configured. Set the DISCOGS_TOKEN secret.');
-  }
-
-  const searchUrl = new URL('https://api.discogs.com/database/search');
-  searchUrl.searchParams.set('type', 'master');
-  searchUrl.searchParams.set('per_page', '25');
-  searchUrl.searchParams.set('q', `${song.artist} ${song.title}`);
-
-  const searchResponse = await fetch(searchUrl, {
-    headers: {
-      Authorization: `Discogs token=${env.DISCOGS_TOKEN}`,
-      'User-Agent': 'MusicGame/1.0',
-    },
-  });
-  if (!searchResponse.ok) {
-    throw new Error(`Discogs search failed with status ${searchResponse.status}.`);
-  }
-
-  const search = await searchResponse.json();
-  const candidates = (search.results || [])
-    .map(result => ({
-      id: result.id,
-      score: scoreDiscogsTitle(result.title || '', song.artist, song.title),
-    }))
-    .filter(result => result.score === 8);
-
-  if (candidates.length === 0) {
-    throw new Error(`Discogs did not find an exact artist/title match for "${song.title}".`);
-  }
-
-  const masters = await Promise.all(
-    candidates.map(async candidate => {
-      const response = await fetch(`https://api.discogs.com/masters/${candidate.id}`, {
-        headers: {
-          Authorization: `Discogs token=${env.DISCOGS_TOKEN}`,
-          'User-Agent': 'MusicGame/1.0',
-        },
-      });
-      if (!response.ok) {
-        throw new Error(`Discogs master lookup failed with status ${response.status}.`);
-      }
-      return response.json();
-    })
-  );
-  const years = [...new Set(masters.map(master => master.year).filter(year => Number.isInteger(year) && year > 0))];
-  if (years.length !== 1) {
-    throw new Error(`Discogs returned ${years.length ? 'conflicting' : 'no'} release years for "${song.title}".`);
-  }
-
-  return { year: years[0], source: 'discogs' };
-}
-
-async function resolveSong(song, env) {
+function resolveSong(song) {
   if (
     !song ||
     typeof song.id !== 'string' ||
     typeof song.title !== 'string' ||
     typeof song.artist !== 'string' ||
-    typeof song.spotifyUri !== 'string'
+    typeof song.spotifyUri !== 'string' ||
+    !Number.isInteger(song.year) ||
+    song.year < 1 ||
+    !['spotify-single', 'spotify-album'].includes(song.yearSource)
   ) {
-    throw new Error('Song data must include id, title, artist, and Spotify URI.');
+    throw new Error('Song data must include Spotify track details and a valid release year.');
   }
 
-  const resolved = await discogsYear(song, env);
   return {
     id: song.id,
     title: song.title,
     artist: song.artist,
     spotifyUri: song.spotifyUri,
-    year: resolved.year,
-    yearSource: resolved.source,
+    year: song.year,
+    yearSource: song.yearSource,
   };
 }
 
@@ -347,8 +261,44 @@ export class GameRoom {
     const body = await readJson(request);
     if (!body) return json({ error: 'Request body must be valid JSON.' }, 400);
     try {
-      const song = await resolveSong(body.song, this.env);
-      return this.update(() => transition(song));
+      const song = resolveSong(body.song);
+      const reservationId = makeToken();
+      const registry = this.env.PLAYED_SONGS.get(
+        this.env.PLAYED_SONGS.idFromName('global-played-song-history')
+      );
+      const reservation = await registry.fetch('https://played-songs/reserve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          songId: song.id,
+          roomId: this.record.state.id,
+          reservationId,
+        }),
+      });
+      if (!reservation.ok) return reservation;
+
+      const releaseReservation = async () => {
+        const release = await registry.fetch('https://played-songs/release', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            songId: song.id,
+            roomId: this.record.state.id,
+            reservationId,
+          }),
+        });
+        if (!release.ok) throw new Error('Could not release the unused song reservation.');
+      };
+
+      let response;
+      try {
+        response = await this.update(() => transition(song));
+      } catch (error) {
+        await releaseReservation();
+        throw error;
+      }
+      if (!response.ok) await releaseReservation();
+      return response;
     } catch (error) {
       return json({ error: error.message }, 422);
     }

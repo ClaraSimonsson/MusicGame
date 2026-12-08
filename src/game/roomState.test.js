@@ -34,6 +34,21 @@ test('the answer stays private until a placement is submitted', () => {
   expect(getPublicRoomState(revealed).result.song.title).toBe('Song hidden');
 });
 
+test('a single team can start a game and take a turn', () => {
+  let room = createRoomState({ id: 'room-1' });
+  room = addTeam(room, { id: 'team-a', name: 'Team A' });
+  room = revealSeedSong(room, song('seed', 1980));
+  expect(room.phase).toBe('ready');
+
+  room = startTurn(room, song('first', 1990));
+  room = submitPlacement(room, { teamId: 'team-a', insertionIndex: 1 });
+  room = secureStreak(room);
+
+  expect(room.teams).toHaveLength(1);
+  expect(room.activeTeamId).toBe('team-a');
+  expect(room.phase).toBe('result');
+});
+
 test('correct placements build a streak; securing commits it and ends the turn', () => {
   let room = startTurn(roomWithSeed(), song('first', 1990));
   room = submitPlacement(room, { teamId: 'team-a', insertionIndex: 1 });

@@ -87,8 +87,8 @@ export function addTeam(room, { id, name }) {
 }
 
 export function revealSeedSong(room, song) {
-  if (room.phase !== 'lobby' || room.teams.length < 2) {
-    throw new Error('At least two teams must join before the seed song.');
+  if (room.phase !== 'lobby' || room.teams.length < 1) {
+    throw new Error('At least one team must join before the seed song.');
   }
   validateSong(song);
 
