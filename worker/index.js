@@ -94,6 +94,7 @@ export default {
     if (match) {
       const code = match[1].toUpperCase();
       const route = match[2] || 'state';
+      if (route === 'create') return json({ error: 'Route not found.' }, 404);
       const id = env.GAME_ROOMS.idFromName(code);
       return env.GAME_ROOMS.get(id).fetch(
         new Request(`https://room/${route}${url.search}`, request)
@@ -134,7 +135,7 @@ export class GameRoom {
           teamTokens: {},
           pendingHostAction: null,
         };
-        this.persist();
+        await this.persist();
         return json({ state: getPublicRoomState(this.record.state) }, 201);
       } catch (error) {
         return json({ error: error.message }, 400);
@@ -201,7 +202,7 @@ export class GameRoom {
       );
       if (response.ok) {
         this.record.pendingHostAction = null;
-        this.persist();
+        await this.persist();
       }
       return response;
     }
@@ -224,7 +225,7 @@ export class GameRoom {
       const state = addTeam(this.record.state, { id: teamId, name: body.name });
       this.record.state = state;
       this.record.teamTokens[token] = teamId;
-      this.persist();
+      await this.persist();
       this.broadcastState();
       return json({ teamId, token, state: getPublicRoomState(state) }, 201);
     } catch (error) {

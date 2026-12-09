@@ -6,6 +6,7 @@ import {
 } from '../game/spotifyAuth';
 import { getSpotifyTrackRelease } from '../game/spotifyCatalog';
 import { connectRoom, createRoom, getRoomState, joinRoom, roomAction } from '../game/roomApi';
+import { didPlaybackAdvance, playbackSnapshot, startSpotifyPlaylist } from '../game/spotifyPlayback';
 import './RoomGame.css';
 
 const SESSION_KEY = 'music-game-room';
@@ -505,7 +506,7 @@ function HostPlayer({
 
   useEffect(() => {
     const track = playbackState?.track_window?.current_track;
-    if (!queuedTrack || !track || track.id === queuedTrack.previousTrackId) return;
+    if (!queuedTrack || !track || !didPlaybackAdvance(queuedTrack.previousPlayback, playbackState)) return;
     const key = `${queuedTrack.id}:${track.id}`;
     if (submittedTrack.current === key) return;
     submittedTrack.current = key;
@@ -517,34 +518,22 @@ function HostPlayer({
       setPlayerError('The Spotify player is not ready yet.');
       return;
     }
-    const previousTrackId = playbackState?.track_window?.current_track?.id || null;
-    setQueuedTrack({ id: crypto.randomUUID(), action, previousTrackId });
+    setQueuedTrack({
+      id: crypto.randomUUID(),
+      action,
+      previousPlayback: playbackSnapshot(playbackState),
+    });
     setPlayerError('');
 
     try {
       if (startPlaylist) {
         const currentToken = await getSpotifyAccessToken();
         if (!currentToken) throw new Error('Spotify authorization expired. Reconnect Spotify.');
-        const playResponse = await fetch(
-          `https://api.spotify.com/v1/me/player/play?device_id=${deviceId}`,
-          {
-            method: 'PUT',
-            headers: {
-              Authorization: `Bearer ${currentToken}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              context_uri: PLAYLIST_URI,
-              offset: { position: Math.floor(Math.random() * 251) },
-            }),
-          }
-        );
-        if (!playResponse.ok) throw new Error(`Spotify could not start the playlist (${playResponse.status}).`);
-        const shuffleResponse = await fetch(
-          `https://api.spotify.com/v1/me/player/shuffle?state=true&device_id=${deviceId}`,
-          { method: 'PUT', headers: { Authorization: `Bearer ${currentToken}` } }
-        );
-        if (!shuffleResponse.ok) throw new Error(`Spotify could not enable shuffle (${shuffleResponse.status}).`);
+        await startSpotifyPlaylist({
+          accessToken: currentToken,
+          deviceId,
+          playlistUri: PLAYLIST_URI,
+        });
       } else {
         await player.nextTrack();
       }
@@ -556,10 +545,16 @@ function HostPlayer({
   }, [deviceId, player, playbackState, clearPendingAction]);
 
   useEffect(() => {
-    if (!pendingHostAction || handledAction.current === pendingHostAction.id) return;
+    if (
+      !pendingHostAction ||
+      !playerReady ||
+      !deviceId ||
+      !player ||
+      handledAction.current === pendingHostAction.id
+    ) return;
     handledAction.current = pendingHostAction.id;
     queueNextTrack('continue-song');
-  }, [pendingHostAction, queueNextTrack]);
+  }, [pendingHostAction, playerReady, deviceId, player, queueNextTrack]);
 
   const startSeed = () => queueNextTrack('seed', true);
   const startNextTeam = () => queueNextTrack('turn');

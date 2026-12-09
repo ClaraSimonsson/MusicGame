@@ -1,6 +1,6 @@
-import { GameRoom } from './index.js';
+import worker, { GameRoom } from './index.js';
 
-function createContext() {
+function createContext({ setAlarm = async () => {} } = {}) {
   let storedValue = null;
   return {
     blockConcurrencyWhile: callback => callback(),
@@ -15,12 +15,56 @@ function createContext() {
           return { toArray: () => [] };
         },
       },
-      setAlarm: async () => {},
+      setAlarm,
     },
     getWebSockets: () => [],
     acceptWebSocket: () => {},
   };
 }
+
+test('public room routes cannot invoke the internal room-creation route', async () => {
+  const get = vi.fn();
+  const response = await worker.fetch(
+    new Request('https://game.example/api/rooms/ROOM1234/create', {
+      method: 'POST',
+      body: JSON.stringify({ code: 'ROOM1234', hostToken: 'attacker-token' }),
+    }),
+    {
+      GAME_ROOMS: { idFromName: vi.fn(), get },
+      ASSETS: { fetch: vi.fn() },
+    }
+  );
+
+  expect(response.status).toBe(404);
+  expect(get).not.toHaveBeenCalled();
+});
+
+test('room creation waits until its expiration alarm has been scheduled', async () => {
+  let releaseAlarm;
+  let alarmStarted;
+  const started = new Promise(resolve => { alarmStarted = resolve; });
+  const context = createContext({
+    setAlarm: () => {
+      alarmStarted();
+      return new Promise(resolve => { releaseAlarm = resolve; });
+    },
+  });
+  const room = new GameRoom(context, {});
+  let settled = false;
+  const creation = room.fetch(post('create', {
+    code: 'ROOM1234',
+    cardsToWin: 2,
+    hostToken: 'host-token',
+  })).then(response => {
+    settled = true;
+    return response;
+  });
+
+  await started;
+  expect(settled).toBe(false);
+  releaseAlarm();
+  expect((await creation).status).toBe(201);
+});
 
 function createPlayedSongBinding() {
   const songs = new Map();
