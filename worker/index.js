@@ -203,6 +203,10 @@ export class GameRoom {
       if (response.ok) {
         this.record.pendingHostAction = null;
         await this.persist();
+      } else if (this.record.pendingHostAction) {
+        this.record.pendingHostAction = null;
+        await this.persist();
+        this.broadcastState();
       }
       return response;
     }

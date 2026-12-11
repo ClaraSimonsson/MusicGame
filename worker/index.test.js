@@ -148,6 +148,43 @@ test('duplicate continue requests preserve the pending host action', async () =>
   expect(secondAction).toEqual(firstAction);
 });
 
+test('a failed continuation clears its pending action so the team can retry', async () => {
+  const room = new GameRoom(createContext(), { PLAYED_SONGS: createPlayedSongBinding() });
+  const hostToken = 'host-token';
+  await room.fetch(post('create', { code: 'ROOM1234', cardsToWin: 2, hostToken }));
+  const team = await json(await room.fetch(post('join', { name: 'Team A' })));
+  const song = id => ({
+    id,
+    title: `Song ${id}`,
+    artist: `Artist ${id}`,
+    spotifyUri: `spotify:track:${id}`,
+    year: id === 'seed' ? 1980 : 1990,
+    yearSource: 'spotify-album',
+  });
+
+  await room.fetch(post('seed', { song: song('seed') }, hostToken));
+  await room.fetch(post('turn', { song: song('turn') }, hostToken));
+  await room.fetch(post('guess', { insertionIndex: 1 }, team.token));
+  await room.fetch(post('continue', {}, team.token));
+  const pendingBeforeFailure = await json(await room.fetch(
+    new Request('https://room/state', { headers: { Authorization: `Bearer ${hostToken}` } })
+  ));
+
+  const failed = await room.fetch(post('continue-song', { song: song('seed') }, hostToken));
+  expect(failed.status).toBe(409);
+  const stateAfterFailure = await json(await room.fetch(
+    new Request('https://room/state', { headers: { Authorization: `Bearer ${hostToken}` } })
+  ));
+  expect(stateAfterFailure.pendingHostAction).toBeNull();
+
+  expect(await json(await room.fetch(post('continue', {}, team.token))))
+    .toEqual({ accepted: true });
+  const retryState = await json(await room.fetch(
+    new Request('https://room/state', { headers: { Authorization: `Bearer ${hostToken}` } })
+  ));
+  expect(retryState.pendingHostAction.id).not.toBe(pendingBeforeFailure.pendingHostAction.id);
+});
+
 test('a song reserved by one room cannot be submitted by another room', async () => {
   const binding = createPlayedSongBinding();
   const roomA = new GameRoom(createContext(), { PLAYED_SONGS: binding });

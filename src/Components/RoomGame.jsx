@@ -40,6 +40,14 @@ function RoomGame() {
   const previousRoomPhase = useRef(null);
   const confettiTimer = useRef(null);
 
+  const leaveRoom = useCallback((message = '') => {
+    localStorage.removeItem(SESSION_KEY);
+    setSession(null);
+    setRoomState(null);
+    setPendingHostAction(null);
+    setError(message);
+  }, []);
+
   const celebrate = useCallback(() => {
     setCelebrationKey(key => key + 1);
     setShowConfetti(true);
@@ -86,7 +94,14 @@ function RoomGame() {
 
     getRoomState(session.code, session.token)
       .then(result => update({ type: 'state', ...result }))
-      .catch(requestError => setError(requestError.message));
+      .catch(requestError => {
+        if (!active) return;
+        if (requestError.status === 401 || requestError.status === 404) {
+          leaveRoom('This room has expired or your saved session is no longer valid. Join or create a room to continue.');
+        } else {
+          setError(requestError.message);
+        }
+      });
     const socket = connectRoom(
       session.code,
       session.token,
@@ -97,7 +112,7 @@ function RoomGame() {
       active = false;
       socket.close();
     };
-  }, [session]);
+  }, [session, leaveRoom]);
 
   const handleCreateRoom = async event => {
     event.preventDefault();
@@ -137,14 +152,6 @@ function RoomGame() {
     } finally {
       setBusy(false);
     }
-  };
-
-  const leaveRoom = () => {
-    localStorage.removeItem(SESSION_KEY);
-    setSession(null);
-    setRoomState(null);
-    setPendingHostAction(null);
-    setError('');
   };
 
   const updateRoomState = useCallback(state => setRoomState(state), []);
@@ -482,6 +489,7 @@ function HostPlayer({
   }, []);
 
   const sendCurrentTrack = useCallback(async (action, track) => {
+    let completed = false;
     try {
       const accessToken = await getSpotifyAccessToken();
       if (!accessToken) throw new Error('Spotify authorization expired. Reconnect Spotify.');
@@ -494,13 +502,14 @@ function HostPlayer({
         ...release,
       };
       const result = await roomAction(session.code, session.token, action, { song });
+      completed = true;
       if (result.state) updateState(result.state);
       setPlayerError('');
     } catch (requestError) {
       setPlayerError(requestError.message);
     } finally {
       setQueuedTrack(null);
-      clearPendingAction();
+      if (action !== 'continue-song' || completed) clearPendingAction();
     }
   }, [session, updateState, clearPendingAction]);
 
@@ -539,7 +548,7 @@ function HostPlayer({
       }
     } catch (requestError) {
       setQueuedTrack(null);
-      clearPendingAction();
+      if (action !== 'continue-song') clearPendingAction();
       setPlayerError(requestError.message);
     }
   }, [deviceId, player, playbackState, clearPendingAction]);
@@ -589,6 +598,14 @@ function HostPlayer({
             <p>Song is playing. The answer remains hidden on this display.</p>
           )}
           {queuedTrack && <p>Loading the next song…</p>}
+          {pendingHostAction && playerError && !queuedTrack && (
+            <button
+              className="secondary-button"
+              onClick={() => queueNextTrack('continue-song')}
+            >
+              Retry next song
+            </button>
+          )}
           <div className="playback-buttons">
             <button className="quiet-button" onClick={() => player?.pause()}>Pause</button>
             <button className="quiet-button" onClick={() => player?.resume()}>Resume</button>

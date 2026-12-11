@@ -41,6 +41,7 @@ const readyState = {
 };
 
 beforeEach(() => {
+  localStorage.clear();
   vi.clearAllMocks();
   connectRoom.mockReturnValue({ close: vi.fn() });
   createRoom.mockResolvedValue({
@@ -49,6 +50,24 @@ beforeEach(() => {
     state: lobbyState,
   });
   getRoomState.mockResolvedValue({ state: lobbyState, pendingHostAction: null });
+});
+
+test('clears an expired remembered room and returns to room setup', async () => {
+  localStorage.setItem('music-game-room', JSON.stringify({
+    code: 'ROOM1234',
+    token: 'expired-token',
+    role: 'team',
+    teamId: 'team-a',
+  }));
+  const error = new Error('Room not found.');
+  error.status = 404;
+  getRoomState.mockRejectedValue(error);
+
+  render(<App />);
+
+  expect(await screen.findByRole('button', { name: 'Create room' })).toBeInTheDocument();
+  expect(localStorage.getItem('music-game-room')).toBeNull();
+  expect(screen.getByRole('alert')).toHaveTextContent(/room has expired/i);
 });
 
 test('renders room setup', () => {

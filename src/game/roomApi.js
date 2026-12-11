@@ -10,7 +10,9 @@ async function request(path, { token, method = 'GET', body } = {}) {
   });
   const result = await response.json();
   if (!response.ok) {
-    throw new Error(result.error || `Room request failed (${response.status}).`);
+    const error = new Error(result.error || `Room request failed (${response.status}).`);
+    error.status = response.status;
+    throw error;
   }
   return result;
 }
