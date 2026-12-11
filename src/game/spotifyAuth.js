@@ -9,6 +9,7 @@ const SCOPES = [
   'user-read-email',
   'user-read-private',
   'user-modify-playback-state',
+  'user-read-playback-state',
 ];
 
 function base64Url(bytes) {
@@ -94,13 +95,16 @@ function saveToken(token) {
   }
 }
 
-export async function getSpotifyAccessToken() {
+export async function getSpotifyAccessToken({ forceRefresh = false } = {}) {
   const accessToken = sessionStorage.getItem('spotify_access_token');
   const expiresAt = Number(sessionStorage.getItem('spotify_expires_at') || 0);
-  if (accessToken && expiresAt > Date.now() + 60_000) return accessToken;
+  if (!forceRefresh && accessToken && expiresAt > Date.now() + 60_000) return accessToken;
 
   const refreshToken = sessionStorage.getItem('spotify_refresh_token');
-  if (!refreshToken) return null;
+  if (!refreshToken) {
+    if (forceRefresh) sessionStorage.removeItem('spotify_access_token');
+    return null;
+  }
   if (!isValidSpotifyClientId(CLIENT_ID)) throw new Error(CLIENT_ID_ERROR);
   const response = await fetch('https://accounts.spotify.com/api/token', {
     method: 'POST',

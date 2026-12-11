@@ -28,6 +28,7 @@ function copyRoom(room) {
           ...room.result,
           song: { ...room.result.song },
           lostStreak: room.result.lostStreak.map(card => ({ ...card })),
+          timelineBefore: room.result.timelineBefore?.map(card => ({ ...card })),
         }
       : null,
     teams: room.teams.map(copyTeam),
@@ -90,17 +91,28 @@ export function revealSeedSong(room, song) {
   if (room.phase !== 'lobby' || room.teams.length < 1) {
     throw new Error('At least one team must join before the seed song.');
   }
-  validateSong(song);
+  assertUnusedSong(room, song);
+  if (room.teams.some(team => team.timeline.some(card => card.seed && card.year === song.year))) {
+    throw new Error("Each team's starting song must have a different release year.");
+  }
+
+  const team = room.teams.find(candidate => !candidate.timeline.some(card => card.seed));
+  if (!team) throw new Error('Every team already has a starting song.');
+  const allTeamsSeeded = room.teams.every(candidate =>
+    candidate.id === team.id || candidate.timeline.some(card => card.seed)
+  );
 
   return {
     ...copyRoom(room),
-    phase: 'ready',
+    phase: allTeamsSeeded ? 'ready' : 'lobby',
     seedSong: { ...song },
-    activeTeamId: room.teams[0].id,
+    activeTeamId: allTeamsSeeded ? room.teams[0].id : null,
     playedSongIds: [...room.playedSongIds, song.id],
-    teams: room.teams.map(team => ({
-      ...copyTeam(team),
-      timeline: [{ ...song, secured: true, seed: true }],
+    teams: room.teams.map(candidate => ({
+      ...copyTeam(candidate),
+      timeline: candidate.id === team.id
+        ? [{ ...song, secured: true, seed: true }]
+        : candidate.timeline,
     })),
   };
 }
@@ -145,6 +157,7 @@ export function submitPlacement(room, { teamId, insertionIndex }) {
   const correct =
     (!previous || previous.year <= year) &&
     (!next || year <= next.year);
+  const timelineBefore = activeTeam.timeline.map(card => ({ ...card }));
   const lostStreak = correct
     ? []
     : activeTeam.timeline.filter(card => !card.secured).map(card => ({ ...card }));
@@ -172,6 +185,8 @@ export function submitPlacement(room, { teamId, insertionIndex }) {
       lostStreak,
       turnEnded: !correct,
       secured: false,
+      insertionIndex,
+      timelineBefore,
     },
     teams: room.teams.map(team => team.id === teamId ? updatedTeam : copyTeam(team)),
   };
@@ -200,6 +215,129 @@ export function secureStreak(room) {
   };
 }
 
+export function updateSongYear(room, { songId, year }) {
+  if (typeof songId !== 'string' || !Number.isInteger(year) || year < 1) {
+    throw new Error('A song id and valid release year are required.');
+  }
+
+  if (room.result?.song.id === songId) {
+    const result = room.result;
+    const updatedSong = { ...result.song, year, yearSource: 'host-override' };
+    const team = room.teams.find(candidate => candidate.id === result.teamId);
+    if (!team) throw new Error('The team for this revealed song no longer exists.');
+
+    if (result.secured) {
+      return {
+        ...copyRoom(room),
+        result: { ...result, song: updatedSong },
+        teams: room.teams.map(candidate => candidate.id === team.id
+          ? {
+              ...copyTeam(candidate),
+              timeline: candidate.timeline
+                .map(card => card.id === songId
+                  ? { ...card, year, yearSource: 'host-override' }
+                  : { ...card })
+                .sort((left, right) => left.year - right.year),
+            }
+          : copyTeam(candidate)),
+      };
+    }
+
+    let timeline = result.timelineBefore;
+    let insertionIndex = result.insertionIndex;
+    if (!Array.isArray(timeline) || !Number.isInteger(insertionIndex)) {
+      if (!result.correct) {
+        return {
+          ...copyRoom(room),
+          result: { ...result, song: updatedSong },
+        };
+      }
+      insertionIndex = team.timeline.findIndex(card => card.id === songId);
+      if (insertionIndex < 0) throw new Error('The placement for this revealed song was not found.');
+      timeline = team.timeline.filter(card => card.id !== songId);
+    }
+
+    timeline = timeline.map(card => ({ ...card }));
+    const previous = timeline[insertionIndex - 1];
+    const next = timeline[insertionIndex];
+    const correct =
+      (!previous || previous.year <= year) &&
+      (!next || year <= next.year);
+    const updatedTimeline = correct
+      ? [
+          ...timeline.slice(0, insertionIndex),
+          { ...updatedSong, secured: false },
+          ...timeline.slice(insertionIndex),
+        ]
+      : timeline.filter(card => card.secured);
+    const lostStreak = correct
+      ? []
+      : timeline.filter(card => !card.secured).map(card => ({ ...card }));
+
+    return {
+      ...copyRoom(room),
+      phase: 'result',
+      activeTeamId: correct ? team.id : nextTeamId(room, team.id),
+      winnerTeamId: null,
+      result: {
+        ...result,
+        correct,
+        song: updatedSong,
+        lostStreak,
+        turnEnded: !correct,
+        secured: false,
+      },
+      teams: room.teams.map(candidate => candidate.id === team.id
+        ? { ...copyTeam(candidate), timeline: updatedTimeline }
+        : copyTeam(candidate)),
+    };
+  }
+
+  if (
+    room.seedSong?.id === songId &&
+    (room.phase === 'lobby' || room.phase === 'ready')
+  ) {
+    if (room.teams.some(team =>
+      team.timeline.some(card => card.seed && card.id !== songId && card.year === year)
+    )) {
+      throw new Error("Each team's starting song must have a different release year.");
+    }
+    return {
+      ...copyRoom(room),
+      seedSong: { ...room.seedSong, year, yearSource: 'host-override' },
+      teams: room.teams.map(team => ({
+        ...copyTeam(team),
+        timeline: team.timeline.map(card => card.id === songId
+          ? { ...card, year, yearSource: 'host-override' }
+          : { ...card }),
+      })),
+    };
+  }
+
+  throw new Error('That song is no longer the latest revealed song.');
+}
+
+export function restartGame(room, cardsToWin) {
+  if (room.phase !== 'finished') {
+    throw new Error('A game can only be restarted after a team wins.');
+  }
+  if (!Number.isInteger(cardsToWin) || cardsToWin < 1) {
+    throw new Error('The winning target must be at least one earned card.');
+  }
+
+  return {
+    ...copyRoom(room),
+    cardsToWin,
+    phase: 'lobby',
+    teams: room.teams.map(team => ({ ...copyTeam(team), timeline: [] })),
+    seedSong: null,
+    currentSong: null,
+    activeTeamId: null,
+    result: null,
+    winnerTeamId: null,
+  };
+}
+
 export function continueTurn(room, nextSong) {
   if (room.phase !== 'result' || !room.result?.correct || room.result.turnEnded) {
     throw new Error('The active team cannot continue this turn.');
@@ -218,9 +356,12 @@ export function continueTurn(room, nextSong) {
 export function getPublicRoomState(room) {
   const result = room.result
     ? {
-        ...room.result,
+        teamId: room.result.teamId,
+        correct: room.result.correct,
         song: { ...room.result.song },
         lostStreak: room.result.lostStreak.map(card => ({ ...card })),
+        turnEnded: room.result.turnEnded,
+        secured: room.result.secured,
       }
     : null;
 

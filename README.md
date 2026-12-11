@@ -24,15 +24,19 @@ Add this exact redirect URI to the Spotify app's **Redirect URIs**:
 http://127.0.0.1:5173/auth/callback
 ```
 
-Run `npm run dev` and open the printed `127.0.0.1` address; Spotify does not accept `localhost` for this local redirect. For production, register `https://your-deployed-host/auth/callback` as well. Restart Vite after changing `.env`. The Client ID is public and is embedded in the browser build; never put the Client Secret there. The host needs a Spotify Premium account for Web Playback SDK playback.
+Run `npm run dev` and open the printed `127.0.0.1` address; Spotify does not accept `localhost` for this local redirect. For production, register `https://your-deployed-host/auth/callback` as well. Restart Vite after changing `.env`. The Client ID is public and is embedded in the browser build; never put the Client Secret there. The host needs Spotify Premium for the browser player.
 
-The host authorization requests `streaming`, `user-read-email`, `user-read-private`, and `user-modify-playback-state`. If playback reports invalid token scopes after a permission change, use **Reconnect Spotify** in the host controls and approve the updated permissions.
+The host authorization requests `streaming`, `user-read-email`, `user-read-private`, `user-modify-playback-state`, and `user-read-playback-state`. Reconnect Spotify after permission changes and approve the requested scopes.
 
-The host connects a Spotify Premium account and plays the playlist configured in `src/Components/RoomGame.jsx`. Teams join with the room code on their own devices. The first song is revealed to all teams as their shared seed card; it does not count toward the host-selected win target.
+The host connects the browser-based Spotify Web Playback SDK player; no phone or separate Spotify app needs to be actively playing. The browser player starts the playlist configured in `src/Components/RoomGame.jsx` for a new playback session and continues from that player afterward. Teams join with the room code on their own devices. The host plays a distinct opening song with a unique release year for each team; opening cards do not count toward the host-selected win target. After a team wins, the host can restart in the same room and choose a new card target.
+
+The host can correct the release year on each currently revealed song. Corrections re-evaluate an unbanked guess; after a team secures its streak, the displayed card year is corrected without changing the awarded result.
+
+The game waits for Spotify to register its browser player before starting the playlist on that device, then verifies each track against the SDK's playback state before adding it. Spotify may show upcoming tracks in the browser player, so keep its screen private if spoilers matter.
 
 Release years come from Spotify's track endpoint. If that catalog track is classified as a single, its single release date is used; otherwise the date of its attached album is used. Discogs lookup is disabled for now, and the app does not search for other Spotify versions of the track.
 
-Spotify track IDs are excluded across all rooms for 24 hours after a song is accepted into a room. A duplicate may still play before the game rejects it, because Spotify controls playlist playback.
+Spotify track IDs are excluded across all rooms for 24 hours after a song is accepted into a room. If the playlist repeats a recently used track, the game skips it and tries the next track (up to 10 attempts); Spotify can still repeat songs, so this is not a guarantee that a playlist contains no duplicates.
 
 ## Checks and deployment
 
@@ -49,3 +53,5 @@ npm run deploy
 ```
 
 Each room is a SQLite-backed Durable Object. Its state is sent to clients over WebSockets; the current answer is withheld until the active team submits its placement.
+
+The host can leave their own view without affecting the room, or explicitly end the room for everyone. Ending it closes connected clients, invalidates their sessions, and prevents the room code from being reused.
