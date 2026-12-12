@@ -6,7 +6,11 @@ import {
 } from '../game/spotifyAuth';
 import { getSpotifyTrackRelease } from '../game/spotifyCatalog';
 import { connectRoom, createRoom, getRoomState, joinRoom, roomAction } from '../game/roomApi';
-import { didPlaybackAdvance, playbackSnapshot, startSpotifyPlaylist } from '../game/spotifyPlayback';
+import {
+  didPlaybackAdvance,
+  playbackSnapshot,
+  startSpotifyPlaylist,
+} from '../game/spotifyPlayback';
 import './RoomGame.css';
 
 const SESSION_KEY = 'music-game-room';
@@ -34,6 +38,7 @@ function RoomGame() {
   const [busy, setBusy] = useState(false);
   const [celebrationKey, setCelebrationKey] = useState(0);
   const [showConfetti, setShowConfetti] = useState(false);
+  const [continuousConfetti, setContinuousConfetti] = useState(false);
   const [cardsToWin, setCardsToWin] = useState(10);
   const [roomCode, setRoomCode] = useState('');
   const [teamName, setTeamName] = useState('');
@@ -50,9 +55,17 @@ function RoomGame() {
 
   const celebrate = useCallback(() => {
     setCelebrationKey(key => key + 1);
+    setContinuousConfetti(false);
     setShowConfetti(true);
     window.clearTimeout(confettiTimer.current);
     confettiTimer.current = window.setTimeout(() => setShowConfetti(false), 3200);
+  }, []);
+
+  const startLobbyConfetti = useCallback(() => {
+    setCelebrationKey(key => key + 1);
+    setContinuousConfetti(true);
+    setShowConfetti(true);
+    window.clearTimeout(confettiTimer.current);
   }, []);
 
   useEffect(() => {
@@ -71,11 +84,16 @@ function RoomGame() {
   }, []);
 
   useEffect(() => {
-    if (roomState?.phase === 'ready' && previousRoomPhase.current === 'lobby') {
+    if (roomState?.phase === 'lobby') {
+      if (previousRoomPhase.current !== 'lobby') startLobbyConfetti();
+    } else if (roomState?.phase === 'ready' && previousRoomPhase.current === 'lobby') {
       celebrate();
+    } else if (!roomState) {
+      setContinuousConfetti(false);
+      setShowConfetti(false);
     }
     previousRoomPhase.current = roomState?.phase ?? null;
-  }, [roomState?.phase, celebrate]);
+  }, [roomState?.phase, roomState, celebrate, startLobbyConfetti]);
 
   useEffect(() => () => window.clearTimeout(confettiTimer.current), []);
 
@@ -89,6 +107,8 @@ function RoomGame() {
         setPendingHostAction(message.pendingHostAction || null);
       } else if (message.type === 'host-action') {
         setPendingHostAction(message.action);
+      } else if (message.type === 'room-closed') {
+        leaveRoom('The host ended this room. Join or create another room.');
       }
     };
 
@@ -124,7 +144,6 @@ function RoomGame() {
       saveSession(hostSession);
       setRoomState(result.state);
       setSession(hostSession);
-      celebrate();
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -159,7 +178,9 @@ function RoomGame() {
 
   return (
     <main className="room-app">
-      {showConfetti && <ConfettiBurst celebrationKey={celebrationKey} />}
+      {showConfetti && (
+        <ConfettiBurst celebrationKey={celebrationKey} continuous={continuousConfetti} />
+      )}
       {error && <div className="room-error" role="alert">{error}</div>}
       {!session ? (
         <Landing
@@ -209,10 +230,10 @@ const confettiPieces = Array.from({ length: 48 }, (_, index) => ({
   radius: index % 4 === 0 ? '50%' : '2px',
 }));
 
-function ConfettiBurst({ celebrationKey }) {
+function ConfettiBurst({ celebrationKey, continuous }) {
   return (
     <div
-      className="confetti-burst"
+      className={`confetti-burst ${continuous ? 'continuous' : ''}`}
       data-testid="confetti-burst"
       data-celebration={celebrationKey}
       aria-hidden="true"
@@ -302,6 +323,54 @@ function HostRoom({
   onLeave,
   onConnectSpotify,
 }) {
+  const [cardsToWin, setCardsToWin] = useState(state.cardsToWin);
+  const [restartBusy, setRestartBusy] = useState(false);
+  const [restartError, setRestartError] = useState('');
+  const [playerConnectionConfirmed, setPlayerConnectionConfirmed] = useState(Boolean(state.seedSong));
+  const [confirmEndRoom, setConfirmEndRoom] = useState(false);
+  const [endingRoom, setEndingRoom] = useState(false);
+  const [endRoomError, setEndRoomError] = useState('');
+
+  useEffect(() => setCardsToWin(state.cardsToWin), [state.cardsToWin]);
+  useEffect(() => {
+    if (state.seedSong) setPlayerConnectionConfirmed(true);
+  }, [state.seedSong]);
+
+  const correctYear = async (songId, year) => {
+    const result = await roomAction(session.code, session.token, 'year', { songId, year });
+    if (result.state) updateState(result.state);
+  };
+
+  const restart = async event => {
+    event.preventDefault();
+    setRestartBusy(true);
+    setRestartError('');
+    try {
+      const result = await roomAction(session.code, session.token, 'restart', {
+        cardsToWin: Number(cardsToWin),
+      });
+      if (result.state) {
+        updateState(result.state);
+      }
+    } catch (requestError) {
+      setRestartError(requestError.message);
+    } finally {
+      setRestartBusy(false);
+    }
+  };
+
+  const endRoom = async () => {
+    setEndingRoom(true);
+    setEndRoomError('');
+    try {
+      await roomAction(session.code, session.token, 'end');
+      onLeave('The host ended this room. Join or create another room.');
+    } catch (requestError) {
+      setEndRoomError(requestError.message);
+      setEndingRoom(false);
+    }
+  };
+
   return (
     <div className="host-layout">
       <header className="room-header">
@@ -309,17 +378,47 @@ function HostRoom({
           <p className="eyebrow">Host display</p>
           <h1>Room {session.code}</h1>
         </div>
-        <button className="quiet-button" onClick={onLeave}>Leave room</button>
+        <div className="header-actions">
+          <button className="quiet-button" onClick={onLeave}>Leave room</button>
+          <button className="danger-button" onClick={() => setConfirmEndRoom(true)}>End room</button>
+        </div>
       </header>
+      {confirmEndRoom && (
+        <section
+          className="host-action-card end-room-confirmation"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="end-room-title"
+        >
+          <h2 id="end-room-title">End this room for everyone?</h2>
+          <p>This closes the room and disconnects all teams. They will need a new room to keep playing.</p>
+          <div className="action-row">
+            <button className="danger-button" onClick={endRoom} disabled={endingRoom}>
+              {endingRoom ? 'Ending room…' : 'End room for everyone'}
+            </button>
+            <button
+              className="quiet-button"
+              onClick={() => {
+                setConfirmEndRoom(false);
+                setEndRoomError('');
+              }}
+              disabled={endingRoom}
+            >
+              Cancel
+            </button>
+          </div>
+          {endRoomError && <p className="inline-error" role="alert">{endRoomError}</p>}
+        </section>
+      )}
       <div className="host-columns">
         <section className="host-main">
-          <RevealPanel state={state} />
+          <RevealPanel state={state} onCorrectYear={correctYear} />
           <TeamScoreboard state={state} />
           {state.phase === 'lobby' && (
             <div className="host-action-card">
               <h2>Waiting for teams</h2>
               <p>Share room code <strong>{session.code}</strong>. Each team joins on its own device.</p>
-              <p>You can start with one team for testing. Teams cannot join after the seed round starts.</p>
+              <p>Each team needs a different starting year. Teams cannot join after the opening round starts.</p>
             </div>
           )}
           {state.phase === 'ready' && (
@@ -338,6 +437,22 @@ function HostRoom({
             <div className="host-action-card winner">
               <h2>{teamNameFor(state, state.winnerTeamId)} wins!</h2>
               <p>They secured {state.cardsToWin} earned cards.</p>
+              <form className="restart-form" onSubmit={restart}>
+                <label htmlFor="restart-cards-to-win">Cards needed to win the next game</label>
+                <input
+                  id="restart-cards-to-win"
+                  type="number"
+                  min="1"
+                  max="50"
+                  required
+                  value={cardsToWin}
+                  onChange={event => setCardsToWin(event.target.value)}
+                />
+                <button className="primary-button" disabled={restartBusy}>
+                  {restartBusy ? 'Restarting…' : 'Restart game in this room'}
+                </button>
+                {restartError && <p className="inline-error" role="alert">{restartError}</p>}
+              </form>
             </div>
           )}
         </section>
@@ -354,14 +469,34 @@ function HostRoom({
               <button className="primary-button" onClick={onConnectSpotify}>Connect Spotify</button>
             </section>
           ) : (
-            <HostSpotify
-              session={session}
-              state={state}
-              pendingHostAction={pendingHostAction}
-              updateState={updateState}
-              clearPendingAction={clearPendingAction}
-              onReconnectSpotify={onConnectSpotify}
-            />
+            state.phase === 'lobby' && !state.seedSong && !playerConnectionConfirmed ? (
+              <section className="setup-card queue-confirmation">
+                <h2>Connect the browser player</h2>
+                <p>
+                  The game plays music directly in this browser using Spotify's Web Playback
+                  player. It does not need playback to be started in another Spotify app.
+                </p>
+                <p>
+                  This requires Spotify Premium. The browser player will start the game's playlist
+                  after you connect it.
+                </p>
+                <button
+                  className="primary-button"
+                  onClick={() => setPlayerConnectionConfirmed(true)}
+                >
+                  Connect browser player
+                </button>
+              </section>
+            ) : (
+              <HostSpotify
+                session={session}
+                state={state}
+                pendingHostAction={pendingHostAction}
+                updateState={updateState}
+                clearPendingAction={clearPendingAction}
+                onReconnectSpotify={onConnectSpotify}
+              />
+            )
           )}
         </aside>
       </div>
@@ -399,13 +534,10 @@ function HostPlayer({
 }) {
   const [player, setPlayer] = useState(null);
   const [deviceId, setDeviceId] = useState(null);
-  const [playbackState, setPlaybackState] = useState(null);
   const [playerReady, setPlayerReady] = useState(false);
   const [queuedTrack, setQueuedTrack] = useState(null);
   const [playerError, setPlayerError] = useState('');
   const handledAction = useRef('');
-  const submittedTrack = useRef('');
-
   useEffect(() => {
     let active = true;
     let sdkPlayer = null;
@@ -435,9 +567,6 @@ function HostPlayer({
       sdkPlayer.addListener('not_ready', () => {
         if (active) setPlayerReady(false);
       });
-      sdkPlayer.addListener('player_state_changed', state => {
-        if (active) setPlaybackState(state);
-      });
       sdkPlayer.addListener('initialization_error', error => {
         if (active) setPlayerError(error.message);
       });
@@ -452,9 +581,13 @@ function HostPlayer({
       sdkPlayer.addListener('account_error', error => {
         if (active) setPlayerError(error.message);
       });
-      sdkPlayer.connect().then(connected => {
-        if (active && !connected) setPlayerError('Could not connect the Spotify player.');
-      });
+      sdkPlayer.connect()
+        .then(connected => {
+          if (active && !connected) setPlayerError('Could not connect the Spotify browser player.');
+        })
+        .catch(error => {
+          if (active) setPlayerError(error.message);
+        });
       setPlayer(sdkPlayer);
     };
 
@@ -488,132 +621,188 @@ function HostPlayer({
     };
   }, []);
 
-  const sendCurrentTrack = useCallback(async (action, track) => {
+  const waitForTrack = useCallback(async (previousPlayback, expectedContextUri) => {
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      const currentState = await player.getCurrentState();
+      if (currentState) {
+        if (didPlaybackAdvance(previousPlayback, currentState, expectedContextUri)) {
+          return currentState.track_window.current_track;
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    throw new Error('The browser player did not start a new song. Try again.');
+  }, [player]);
+
+  const advanceBrowserPlayer = useCallback(async accessToken => {
+    const currentState = await player.getCurrentState();
+    const previousPlayback = playbackSnapshot(currentState);
+    if (previousPlayback?.contextUri === PLAYLIST_URI) {
+      await player.nextTrack();
+      return waitForTrack(previousPlayback, previousPlayback.contextUri);
+    }
+
+    await startSpotifyPlaylist({
+      accessToken,
+      deviceId,
+      playlistUri: PLAYLIST_URI,
+      refreshAccessToken: () => getSpotifyAccessToken({ forceRefresh: true }),
+    });
+    return waitForTrack(null, PLAYLIST_URI);
+  }, [player, deviceId, waitForTrack]);
+
+  const queueNextTrack = useCallback(async action => {
+    if (queuedTrack) return;
+    if (!playerReady || !player || !deviceId) {
+      setPlayerError('The Spotify browser player is not ready yet.');
+      return;
+    }
+    setQueuedTrack({ action });
+    setPlayerError('');
     let completed = false;
     try {
       const accessToken = await getSpotifyAccessToken();
       if (!accessToken) throw new Error('Spotify authorization expired. Reconnect Spotify.');
-      const release = await getSpotifyTrackRelease(track.id, accessToken);
-      const song = {
-        id: track.id,
-        title: track.name,
-        artist: track.artists.map(artist => artist.name).join(', '),
-        spotifyUri: track.uri,
-        ...release,
-      };
-      const result = await roomAction(session.code, session.token, action, { song });
-      completed = true;
-      if (result.state) updateState(result.state);
-      setPlayerError('');
+
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        const track = await advanceBrowserPlayer(accessToken);
+        const currentToken = await getSpotifyAccessToken();
+        if (!currentToken) throw new Error('Spotify authorization expired. Reconnect Spotify.');
+        const release = await getSpotifyTrackRelease(track.id, currentToken);
+        const song = {
+          id: track.id,
+          title: track.name,
+          artist: track.artists.map(artist => artist.name).join(', '),
+          spotifyUri: track.uri,
+          ...release,
+        };
+        try {
+          const result = await roomAction(session.code, session.token, action, { song });
+          completed = true;
+          if (result.state) updateState(result.state);
+          setPlayerError('');
+          return;
+        } catch (requestError) {
+          const duplicate = requestError.status === 409 &&
+            /already played|cannot be played twice/i.test(requestError.message);
+          if (!duplicate) throw requestError;
+        }
+      }
+
+      throw new Error('The next 10 playlist tracks were already used in recent games. Choose another playlist and try again.');
     } catch (requestError) {
       setPlayerError(requestError.message);
     } finally {
       setQueuedTrack(null);
       if (action !== 'continue-song' || completed) clearPendingAction();
     }
-  }, [session, updateState, clearPendingAction]);
+  }, [
+    queuedTrack,
+    playerReady,
+    player,
+    deviceId,
+    advanceBrowserPlayer,
+    session,
+    updateState,
+    clearPendingAction,
+  ]);
 
   useEffect(() => {
-    const track = playbackState?.track_window?.current_track;
-    if (!queuedTrack || !track || !didPlaybackAdvance(queuedTrack.previousPlayback, playbackState)) return;
-    const key = `${queuedTrack.id}:${track.id}`;
-    if (submittedTrack.current === key) return;
-    submittedTrack.current = key;
-    sendCurrentTrack(queuedTrack.action, track);
-  }, [playbackState, queuedTrack, sendCurrentTrack]);
-
-  const queueNextTrack = useCallback(async (action, startPlaylist = false) => {
-    if (!deviceId || !player) {
-      setPlayerError('The Spotify player is not ready yet.');
-      return;
-    }
-    setQueuedTrack({
-      id: crypto.randomUUID(),
-      action,
-      previousPlayback: playbackSnapshot(playbackState),
-    });
-    setPlayerError('');
-
-    try {
-      if (startPlaylist) {
-        const currentToken = await getSpotifyAccessToken();
-        if (!currentToken) throw new Error('Spotify authorization expired. Reconnect Spotify.');
-        await startSpotifyPlaylist({
-          accessToken: currentToken,
-          deviceId,
-          playlistUri: PLAYLIST_URI,
-        });
-      } else {
-        await player.nextTrack();
-      }
-    } catch (requestError) {
-      setQueuedTrack(null);
-      if (action !== 'continue-song') clearPendingAction();
-      setPlayerError(requestError.message);
-    }
-  }, [deviceId, player, playbackState, clearPendingAction]);
-
-  useEffect(() => {
-    if (
-      !pendingHostAction ||
-      !playerReady ||
-      !deviceId ||
-      !player ||
-      handledAction.current === pendingHostAction.id
-    ) return;
+    if (!pendingHostAction || handledAction.current === pendingHostAction.id) return;
     handledAction.current = pendingHostAction.id;
     queueNextTrack('continue-song');
-  }, [pendingHostAction, playerReady, deviceId, player, queueNextTrack]);
+  }, [pendingHostAction, queueNextTrack]);
 
-  const startSeed = () => queueNextTrack('seed', true);
-  const startNextTeam = () => queueNextTrack('turn');
+  const startPlaybackAction = action => {
+    try {
+      const activation = player?.activateElement?.();
+      Promise.resolve(activation)
+        .then(() => queueNextTrack(action))
+        .catch(error => setPlayerError(error.message));
+    } catch (error) {
+      setPlayerError(error.message);
+    }
+  };
+  const changePlayback = async playing => {
+    setPlayerError('');
+    try {
+      await (playing ? player?.resume() : player?.pause());
+    } catch (requestError) {
+      setPlayerError(requestError.message);
+    }
+  };
+  const nextSeedTeam = state.teams.find(team => !team.timeline.some(card => card.seed));
 
   return (
     <section className="setup-card host-playback">
       <h2>Spotify playback</h2>
-      {!playerReady ? (
-        <p>Connecting to the Spotify player…</p>
-      ) : (
-        <>
-          {state.phase === 'lobby' && (
-            <button
-              className="primary-button"
-              onClick={startSeed}
-              disabled={state.teams.length < 1 || Boolean(queuedTrack)}
-            >
-              Start shared seed song
-            </button>
-          )}
-          {state.phase === 'ready' && (
-            <button className="primary-button" onClick={startNextTeam} disabled={Boolean(queuedTrack)}>
-              Play for {teamNameFor(state, state.activeTeamId)}
-            </button>
-          )}
-          {state.phase === 'result' && state.result?.turnEnded && (
-            <button className="primary-button" onClick={startNextTeam} disabled={Boolean(queuedTrack)}>
-              Play for {teamNameFor(state, state.activeTeamId)}
-            </button>
-          )}
-          {state.phase === 'guessing' && (
-            <p>Song is playing. The answer remains hidden on this display.</p>
-          )}
-          {queuedTrack && <p>Loading the next song…</p>}
-          {pendingHostAction && playerError && !queuedTrack && (
-            <button
-              className="secondary-button"
-              onClick={() => queueNextTrack('continue-song')}
-            >
-              Retry next song
-            </button>
-          )}
-          <div className="playback-buttons">
-            <button className="quiet-button" onClick={() => player?.pause()}>Pause</button>
-            <button className="quiet-button" onClick={() => player?.resume()}>Resume</button>
-            <button className="quiet-button" onClick={onReconnectSpotify}>Reconnect Spotify</button>
-          </div>
-        </>
+      {!playerReady && <p>Connecting to the Spotify player in this browser…</p>}
+      {state.phase === 'lobby' && (
+        <button
+          className="primary-button"
+          onClick={() => startPlaybackAction('seed')}
+          disabled={!nextSeedTeam || Boolean(queuedTrack) || !playerReady}
+        >
+          Start opening song for {nextSeedTeam?.name || 'each team'}
+        </button>
       )}
-      {playerError && <p className="inline-error" role="alert">{playerError}</p>}
+      {state.phase === 'ready' && (
+        <button
+          className="primary-button"
+          onClick={() => startPlaybackAction('turn')}
+          disabled={Boolean(queuedTrack) || !playerReady}
+        >
+          Play for {teamNameFor(state, state.activeTeamId)}
+        </button>
+      )}
+      {state.phase === 'result' && state.result?.turnEnded && (
+        <button
+          className="primary-button"
+          onClick={() => startPlaybackAction('turn')}
+          disabled={Boolean(queuedTrack) || !playerReady}
+        >
+          Play for {teamNameFor(state, state.activeTeamId)}
+        </button>
+      )}
+      {state.phase === 'guessing' && (
+        <p>Song is playing. The answer remains hidden on this display.</p>
+      )}
+      {queuedTrack && <p>Loading the next song…</p>}
+      {pendingHostAction && playerError && !queuedTrack && (
+        <button
+          className="secondary-button"
+          onClick={() => startPlaybackAction('continue-song')}
+        >
+          Retry next song
+        </button>
+      )}
+      <div className="playback-buttons">
+        <button
+          className="quiet-button"
+          onClick={() => changePlayback(false)}
+          disabled={Boolean(queuedTrack) || !playerReady}
+        >
+          Pause
+        </button>
+        <button
+          className="quiet-button"
+          onClick={() => changePlayback(true)}
+          disabled={Boolean(queuedTrack) || !playerReady}
+        >
+          Resume
+        </button>
+        {!playerError && (
+          <button className="quiet-button" onClick={onReconnectSpotify}>Reconnect Spotify</button>
+        )}
+      </div>
+      {playerError && (
+        <div className="playback-error">
+          <p className="inline-error" role="alert">{playerError}</p>
+          <button className="secondary-button" onClick={onReconnectSpotify}>
+            Reconnect Spotify
+          </button>
+        </div>
+      )}
     </section>
   );
 }
@@ -695,6 +884,11 @@ function TeamRoom({ session, state, updateState, onLeave }) {
         <section className="team-action-card">
           <h2>{state.winnerTeamId === team.id ? 'You won!' : `${teamNameFor(state, state.winnerTeamId)} wins`}</h2>
         </section>
+      ) : state.phase === 'lobby' ? (
+        <section className="team-action-card">
+          <h2>Opening round</h2>
+          <p>The host is setting up a different starting song for each team.</p>
+        </section>
       ) : (
         <section className="team-action-card">
           <h2>{isActive ? 'Your turn is ready' : `${teamNameFor(state, state.activeTeamId)} is up next`}</h2>
@@ -703,22 +897,24 @@ function TeamRoom({ session, state, updateState, onLeave }) {
       )}
       <TimelineBoard team={team} />
       {error && <p className="inline-error" role="alert">{error}</p>}
-      <TeamScoreboard state={state} />
+      <TeamScoreboard state={state} excludeTeamId={session.teamId} />
     </div>
   );
 }
 
-function RevealPanel({ state }) {
+function RevealPanel({ state, onCorrectYear }) {
   const result = state.result;
   if (!result) {
+    if (state.phase === 'guessing') return null;
     return state.seedSong ? (
       <section className="reveal-panel seed-reveal">
-        <p className="eyebrow">Shared seed song</p>
+        <p className="eyebrow">Opening song</p>
         <h2>{state.seedSong.title}</h2>
         <p>
           {state.seedSong.artist} · {state.seedSong.year}
           <span className="release-source"> ({releaseSourceLabel(state.seedSong)})</span>
         </p>
+        {onCorrectYear && <YearCorrection song={state.seedSong} onCorrectYear={onCorrectYear} />}
       </section>
     ) : null;
   }
@@ -730,20 +926,63 @@ function RevealPanel({ state }) {
         {result.song.artist} · {result.song.year}
         <span className="release-source"> ({releaseSourceLabel(result.song)})</span>
       </p>
+      {onCorrectYear && <YearCorrection song={result.song} onCorrectYear={onCorrectYear} />}
     </section>
   );
 }
 
+function YearCorrection({ song, onCorrectYear }) {
+  const [year, setYear] = useState(song.year);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => setYear(song.year), [song.id, song.year]);
+
+  const submit = async event => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await onCorrectYear(song.id, Number(year));
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="year-correction" onSubmit={submit}>
+      <label htmlFor={`release-year-${song.id}`}>Correct release year</label>
+      <input
+        id={`release-year-${song.id}`}
+        type="number"
+        min="1"
+        max="9999"
+        required
+        value={year}
+        onChange={event => setYear(event.target.value)}
+      />
+      <button className="secondary-button" disabled={busy || Number(year) === song.year}>
+        {busy ? 'Saving…' : 'Update year'}
+      </button>
+      {error && <p className="inline-error" role="alert">{error}</p>}
+    </form>
+  );
+}
+
 function releaseSourceLabel(song) {
+  if (song.yearSource === 'host-override') return 'Host corrected';
   return song.yearSource === 'spotify-single' ? 'Spotify single' : 'Spotify album';
 }
 
-function TeamScoreboard({ state }) {
-  if (state.teams.length === 0) return null;
+function TeamScoreboard({ state, excludeTeamId = null }) {
+  const teams = state.teams.filter(team => team.id !== excludeTeamId);
+  if (teams.length === 0) return null;
   return (
     <section className="scoreboard">
-      <h2>Team timelines</h2>
-      {state.teams.map(team => (
+      <h2>{excludeTeamId ? 'Opponent timelines' : 'Team timelines'}</h2>
+      {teams.map(team => (
         <div className="scoreboard-team" key={team.id}>
           <div className="scoreboard-heading">
             <strong>{team.name}</strong>
@@ -800,7 +1039,7 @@ function TimelineBoard({ team, compact = false, selectable = false, insertionInd
 
 function SongCard({ card, kind }) {
   return (
-    <div className={`song-card ${kind} ${card ? '' : 'empty'}`}>
+    <div className={`song-card ${kind} ${card?.seed ? 'seed' : ''} ${card ? '' : 'empty'}`}>
       {card ? (
         <>
           <strong>{card.year}</strong>

@@ -4,9 +4,11 @@ import {
   createRoomState,
   getPublicRoomState,
   revealSeedSong,
+  restartGame,
   secureStreak,
   startTurn,
   submitPlacement,
+  updateSongYear,
 } from '../src/game/roomState.js';
 import { PlayedSongRegistry } from './playedSongRegistry.js';
 
@@ -142,6 +144,7 @@ export class GameRoom {
       }
     }
 
+    if (this.record?.closed) return json({ error: 'This room has ended.' }, 404);
     if (!this.record) return json({ error: 'Room not found.' }, 404);
     if (route === 'join' && request.method === 'POST') return this.join(request);
     if (route === 'ws' && request.headers.get('Upgrade') === 'websocket') return this.connect(request);
@@ -158,6 +161,36 @@ export class GameRoom {
     if (route === 'seed' && request.method === 'POST') {
       if (identity.role !== 'host') return json({ error: 'Only the host can start the seed round.' }, 403);
       return this.withSong(request, song => revealSeedSong(this.record.state, song));
+    }
+    if (route === 'year' && request.method === 'POST') {
+      if (identity.role !== 'host') return json({ error: 'Only the host can correct a release year.' }, 403);
+      return this.withJson(request, body =>
+        updateSongYear(this.record.state, { songId: body.songId, year: body.year })
+      );
+    }
+    if (route === 'restart' && request.method === 'POST') {
+      if (identity.role !== 'host') return json({ error: 'Only the host can restart the game.' }, 403);
+      return this.withJson(request, body =>
+        restartGame(this.record.state, Number(body.cardsToWin))
+      );
+    }
+    if (route === 'end' && request.method === 'POST') {
+      if (identity.role !== 'host') return json({ error: 'Only the host can end this room.' }, 403);
+      this.record = { closed: true };
+      this.ctx.storage.sql.exec(
+        'INSERT OR REPLACE INTO room_state (id, value) VALUES (1, ?)',
+        JSON.stringify(this.record)
+      );
+      await this.ctx.storage.deleteAlarm();
+      this.broadcast({ type: 'room-closed' });
+      for (const socket of this.ctx.getWebSockets()) {
+        try {
+          socket.close(1000, 'Room ended by host.');
+        } catch (error) {
+          console.warn('A room socket could not be closed after the room ended.', error);
+        }
+      }
+      return json({ ended: true });
     }
     if (route === 'turn' && request.method === 'POST') {
       if (identity.role !== 'host') return json({ error: 'Only the host can start a turn.' }, 403);
@@ -370,6 +403,7 @@ export class GameRoom {
 
   async alarm() {
     await this.ready;
+    if (this.record?.closed) return;
     this.ctx.storage.sql.exec('DELETE FROM room_state WHERE id = 1');
     this.record = null;
     for (const socket of this.ctx.getWebSockets()) {

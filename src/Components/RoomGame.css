@@ -31,6 +31,10 @@
   animation: confetti-fall var(--confetti-duration) var(--confetti-delay) ease-in forwards;
 }
 
+.confetti-burst.continuous .confetti-piece {
+  animation-iteration-count: infinite;
+}
+
 @keyframes confetti-fall {
   8% {
     opacity: 1;
@@ -137,6 +141,41 @@
   font: inherit;
 }
 
+.restart-form,
+.year-correction {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.65rem;
+  margin-top: 1rem;
+}
+
+.queue-confirmation {
+  padding: 1rem;
+  border: 1px solid #9a7e4c;
+  background: #302719;
+}
+
+.queue-confirmation p {
+  color: #ded7cf;
+}
+
+.restart-form label,
+.year-correction label {
+  flex-basis: 100%;
+}
+
+.restart-form input,
+.year-correction input {
+  width: 7rem;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid #57505d;
+  color: #fff;
+  background: #171518;
+  font: inherit;
+}
+
 .room-app button {
   min-height: 2.75rem;
   padding: 0.65rem 1rem;
@@ -171,12 +210,32 @@
   background: transparent;
 }
 
+.danger-button {
+  background: #8f3333;
+}
+
+.danger-button:hover:not(:disabled) {
+  background: #aa4141;
+}
+
 .room-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 1rem;
   margin: 0 auto 1.5rem;
+}
+
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.end-room-confirmation {
+  margin-bottom: 1rem;
+  border-color: #9c4a4a;
+  background: #321d1d;
 }
 
 .room-header h1 {
@@ -380,6 +439,11 @@
 .song-card.secured {
   border-color: #5a8872;
   background: #1d2b25;
+}
+
+.song-card.seed {
+  border-color: #7d8ed5;
+  background: #202a48;
 }
 
 .song-card.empty {

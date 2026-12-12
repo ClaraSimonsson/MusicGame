@@ -1,6 +1,10 @@
 import worker, { GameRoom } from './index.js';
 
-function createContext({ setAlarm = async () => {} } = {}) {
+function createContext({
+  setAlarm = async () => {},
+  deleteAlarm = async () => {},
+  getWebSockets = () => [],
+} = {}) {
   let storedValue = null;
   return {
     blockConcurrencyWhile: callback => callback(),
@@ -16,8 +20,9 @@ function createContext({ setAlarm = async () => {} } = {}) {
         },
       },
       setAlarm,
+      deleteAlarm,
     },
-    getWebSockets: () => [],
+    getWebSockets,
     acceptWebSocket: () => {},
   };
 }
@@ -114,6 +119,31 @@ async function json(response) {
   return response.json();
 }
 
+test('teams cannot join after the opening round has started', async () => {
+  const room = new GameRoom(createContext(), { PLAYED_SONGS: createPlayedSongBinding() });
+  const hostToken = 'host-token';
+  await room.fetch(post('create', { code: 'ROOM1234', cardsToWin: 2, hostToken }));
+  await room.fetch(post('join', { name: 'Team A' }));
+  await room.fetch(post('join', { name: 'Team B' }));
+
+  const seed = {
+    id: 'seed-a',
+    title: 'Seed song',
+    artist: 'Artist',
+    spotifyUri: 'spotify:track:seed-a',
+    year: 1980,
+    yearSource: 'spotify-album',
+  };
+  expect((await room.fetch(post('seed', { song: seed }, hostToken))).status).toBe(200);
+
+  const lateJoin = await room.fetch(post('join', { name: 'Late team' }));
+  expect(lateJoin.status).toBe(409);
+  expect(await json(lateJoin)).toEqual({
+    error: 'Teams can only join before the seed song is revealed.',
+  });
+  expect(room.record.state.teams).toHaveLength(2);
+});
+
 test('duplicate continue requests preserve the pending host action', async () => {
   const room = new GameRoom(createContext(), { PLAYED_SONGS: createPlayedSongBinding() });
   const hostToken = 'host-token';
@@ -130,6 +160,7 @@ test('duplicate continue requests preserve the pending host action', async () =>
     yearSource: 'spotify-album',
   });
   await room.fetch(post('seed', { song: song('seed') }, hostToken));
+  await room.fetch(post('seed', { song: { ...song('seed-b'), year: 1981 } }, hostToken));
   await room.fetch(post('turn', { song: song('turn') }, hostToken));
   await room.fetch(post('guess', { insertionIndex: 1 }, teamA.token));
 
@@ -146,6 +177,71 @@ test('duplicate continue requests preserve the pending host action', async () =>
   ))).pendingHostAction;
 
   expect(secondAction).toEqual(firstAction);
+});
+
+test('only the host can correct a year or restart a finished game', async () => {
+  const room = new GameRoom(createContext(), { PLAYED_SONGS: createPlayedSongBinding() });
+  const hostToken = 'host-token';
+  await room.fetch(post('create', { code: 'ROOM1234', cardsToWin: 1, hostToken }));
+  const team = await json(await room.fetch(post('join', { name: 'Team A' })));
+  const song = id => ({
+    id,
+    title: `Song ${id}`,
+    artist: `Artist ${id}`,
+    spotifyUri: `spotify:track:${id}`,
+    year: id === 'seed' ? 1980 : 1990,
+    yearSource: 'spotify-album',
+  });
+
+  await room.fetch(post('seed', { song: song('seed') }, hostToken));
+  expect((await room.fetch(post('year', { songId: 'seed', year: 1985 }, team.token))).status).toBe(403);
+  expect((await room.fetch(post('year', { songId: 'seed', year: 1985 }, hostToken))).status).toBe(200);
+  await room.fetch(post('turn', { song: song('turn') }, hostToken));
+  await room.fetch(post('guess', { insertionIndex: 1 }, team.token));
+  await room.fetch(post('secure', {}, team.token));
+
+  expect((await room.fetch(post('restart', { cardsToWin: 3 }, team.token))).status).toBe(403);
+  const restarted = await json(await room.fetch(post(
+    'restart',
+    { cardsToWin: 3 },
+    hostToken
+  )));
+
+  expect(restarted.state.phase).toBe('lobby');
+  expect(restarted.state.cardsToWin).toBe(3);
+  expect(restarted.state.teams).toHaveLength(1);
+  expect(restarted.state.teams[0].timeline).toEqual([]);
+  expect(room.record.state.playedSongIds).toEqual(['seed', 'turn']);
+});
+
+test('ending a room closes its sockets and prevents it from being joined or recreated', async () => {
+  const socket = { send: vi.fn(), close: vi.fn() };
+  const deleteAlarm = vi.fn();
+  const room = new GameRoom(
+    createContext({ deleteAlarm, getWebSockets: () => [socket] }),
+    {}
+  );
+  const hostToken = 'host-token';
+  await room.fetch(post('create', { code: 'ROOM1234', cardsToWin: 2, hostToken }));
+  const team = await json(await room.fetch(post('join', { name: 'Team A' })));
+
+  expect((await room.fetch(post('end', {}, team.token))).status).toBe(403);
+  const ended = await room.fetch(post('end', {}, hostToken));
+
+  expect(ended.status).toBe(200);
+  expect(await json(ended)).toEqual({ ended: true });
+  expect(deleteAlarm).toHaveBeenCalledOnce();
+  expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: 'room-closed' }));
+  expect(socket.close).toHaveBeenCalledWith(1000, 'Room ended by host.');
+  expect((await room.fetch(new Request('https://room/state', {
+    headers: { Authorization: `Bearer ${hostToken}` },
+  }))).status).toBe(404);
+  expect((await room.fetch(post('join', { name: 'Late team' }))).status).toBe(404);
+  expect((await room.fetch(post('create', {
+    code: 'ROOM1234',
+    cardsToWin: 2,
+    hostToken: 'replacement-host',
+  }))).status).toBe(409);
 });
 
 test('a failed continuation clears its pending action so the team can retry', async () => {
