@@ -257,6 +257,7 @@ test('host starts the browser player and skips tracks rejected as duplicates', a
     'unrelated-entry',
     'spotify:album:unrelated'
   );
+  let returnStaleState = false;
   const request = vi.fn(url => {
     if (url.endsWith('/me/player/devices')) {
       return Promise.resolve(Response.json({ devices: [{ id: 'device-1' }] }));
@@ -285,12 +286,18 @@ test('host starts the browser player and skips tracks rejected as duplicates', a
       }
 
       getCurrentState() {
+        if (returnStaleState) {
+          returnStaleState = false;
+          return Promise.resolve(duplicateTrack);
+        }
         return Promise.resolve(currentPlayback);
       }
 
       nextTrack() {
         playerNextTrack();
         currentPlayback = nextTrackState;
+        returnStaleState = true;
+        setTimeout(() => listeners.player_state_changed(currentPlayback), 0);
         return Promise.resolve();
       }
 
@@ -364,11 +371,10 @@ test('host starts the browser player and skips tracks rejected as duplicates', a
   expect(roomAction.mock.calls[0][3].song.id).toBe('duplicate-track');
   expect(playerNextTrack).toHaveBeenCalledOnce();
   expect(request.mock.calls.map(([url, options]) => [url, options?.method])).toEqual([
-    ['https://api.spotify.com/v1/me/player/devices', undefined],
     ['https://api.spotify.com/v1/me/player/play?device_id=device-1', 'PUT'],
     ['https://api.spotify.com/v1/me/player/shuffle?state=true&device_id=device-1', 'PUT'],
   ]);
-  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({
+  expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
     context_uri: 'spotify:playlist:6AkPSXrefOXADb7onndgvp',
   });
 });

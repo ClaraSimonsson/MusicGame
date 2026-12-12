@@ -5,42 +5,30 @@ import {
   startSpotifyPlaylist,
 } from './spotifyPlayback.js';
 
-const deviceList = deviceId => Response.json({
-  devices: deviceId ? [{ id: deviceId }] : [],
-});
-
 describe('startSpotifyPlaylist', () => {
-  it('waits for the browser device, then starts and shuffles the playlist on it', async () => {
+  it('starts and shuffles the browser player without polling the device list', async () => {
     const request = vi.fn()
-      .mockResolvedValueOnce(deviceList(null))
-      .mockResolvedValueOnce(deviceList('browser-device'))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
-    const delay = vi.fn().mockResolvedValue();
 
     await startSpotifyPlaylist({
       accessToken: 'token',
       deviceId: 'browser-device',
       playlistUri: 'spotify:playlist:playlist-id',
       request,
-      delay,
     });
 
     expect(request.mock.calls.map(([url, options]) => [url, options?.method])).toEqual([
-      ['https://api.spotify.com/v1/me/player/devices', undefined],
-      ['https://api.spotify.com/v1/me/player/devices', undefined],
       ['https://api.spotify.com/v1/me/player/play?device_id=browser-device', 'PUT'],
       ['https://api.spotify.com/v1/me/player/shuffle?state=true&device_id=browser-device', 'PUT'],
     ]);
-    expect(JSON.parse(request.mock.calls[2][1].body)).toEqual({
+    expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
       context_uri: 'spotify:playlist:playlist-id',
     });
-    expect(delay).toHaveBeenCalledWith(250);
   });
 
   it('retries a transient 404 while the browser player becomes active', async () => {
     const request = vi.fn()
-      .mockResolvedValueOnce(deviceList('browser-device'))
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
@@ -54,17 +42,15 @@ describe('startSpotifyPlaylist', () => {
     });
 
     expect(request.mock.calls.map(([url]) => url)).toEqual([
-      'https://api.spotify.com/v1/me/player/devices',
       'https://api.spotify.com/v1/me/player/play?device_id=browser-device',
       'https://api.spotify.com/v1/me/player/play?device_id=browser-device',
       'https://api.spotify.com/v1/me/player/shuffle?state=true&device_id=browser-device',
     ]);
   });
 
-  it('refreshes an expired token while checking for the browser device', async () => {
+  it('refreshes an expired token and retries the failed request once', async () => {
     const request = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 401 }))
-      .mockResolvedValueOnce(deviceList('browser-device'))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     const refreshAccessToken = vi.fn().mockResolvedValue('fresh-token');
