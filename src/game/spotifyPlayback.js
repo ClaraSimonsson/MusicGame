@@ -1,5 +1,4 @@
 const PLAYER_API = 'https://api.spotify.com/v1/me/player';
-const DEVICE_POLLS = 12;
 const COMMAND_RETRIES = 3;
 
 export function playbackSnapshot(state) {
@@ -81,26 +80,6 @@ export async function startSpotifyPlaylist({
     request,
     refreshAccessToken,
   });
-  let deviceReady = false;
-  for (let attempt = 0; attempt < DEVICE_POLLS; attempt += 1) {
-    const response = await apiRequest(`${PLAYER_API}/devices`);
-    if (!response.ok) {
-      const permissionHint = response.status === 403
-        ? ' Reconnect Spotify and approve playback-state access.'
-        : '';
-      throw new Error(`Spotify could not check for the browser player (${response.status}).${permissionHint}`);
-    }
-    const { devices } = await response.json();
-    if (devices?.some(device => device.id === deviceId)) {
-      deviceReady = true;
-      break;
-    }
-    if (attempt < DEVICE_POLLS - 1) await delay(250);
-  }
-  if (!deviceReady) {
-    throw new Error('Spotify has not registered the browser player yet. Wait a moment and try again.');
-  }
-
   const playUrl = `${PLAYER_API}/play?device_id=${encodeURIComponent(deviceId)}`;
   let playResponse;
   for (let attempt = 0; attempt < COMMAND_RETRIES; attempt += 1) {

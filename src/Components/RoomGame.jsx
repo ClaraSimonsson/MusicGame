@@ -621,18 +621,29 @@ function HostPlayer({
     };
   }, []);
 
-  const waitForTrack = useCallback(async (previousPlayback, expectedContextUri) => {
-    for (let attempt = 0; attempt < 16; attempt += 1) {
-      const currentState = await player.getCurrentState();
-      if (currentState) {
+  const waitForTrack = useCallback((previousPlayback, expectedContextUri) => (
+    new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        player.removeListener?.('player_state_changed', onStateChanged);
+        callback(value);
+      };
+      const onStateChanged = currentState => {
         if (didPlaybackAdvance(previousPlayback, currentState, expectedContextUri)) {
-          return currentState.track_window.current_track;
+          finish(resolve, currentState.track_window.current_track);
         }
-      }
-      await new Promise(resolve => setTimeout(resolve, 200));
-    }
-    throw new Error('The browser player did not start a new song. Try again.');
-  }, [player]);
+      };
+      const timeout = setTimeout(() => {
+        finish(reject, new Error('The browser player did not start a new song. Try again.'));
+      }, 8000);
+
+      player.addListener('player_state_changed', onStateChanged);
+      player.getCurrentState().then(onStateChanged).catch(error => finish(reject, error));
+    })
+  ), [player]);
 
   const advanceBrowserPlayer = useCallback(async accessToken => {
     const currentState = await player.getCurrentState();

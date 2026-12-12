@@ -26,7 +26,7 @@ http://127.0.0.1:5173/auth/callback
 
 Run `npm run dev` and open the printed `127.0.0.1` address; Spotify does not accept `localhost` for this local redirect. For production, register `https://your-deployed-host/auth/callback` as well. Restart Vite after changing `.env`. The Client ID is public and is embedded in the browser build; never put the Client Secret there. The host needs Spotify Premium for the browser player.
 
-The host authorization requests `streaming`, `user-read-email`, `user-read-private`, `user-modify-playback-state`, and `user-read-playback-state`. Reconnect Spotify after permission changes and approve the requested scopes.
+The host authorization requests `streaming`, `user-read-email`, `user-read-private`, and `user-modify-playback-state`. Reconnect Spotify after permission changes and approve the requested scopes.
 
 The host connects the browser-based Spotify Web Playback SDK player; no phone or separate Spotify app needs to be actively playing. The browser player starts the playlist configured in `src/Components/RoomGame.jsx` for a new playback session and continues from that player afterward. Teams join with the room code on their own devices. The host plays a distinct opening song with a unique release year for each team; opening cards do not count toward the host-selected win target. After a team wins, the host can restart in the same room and choose a new card target.
 
