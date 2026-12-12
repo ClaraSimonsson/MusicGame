@@ -119,6 +119,31 @@ async function json(response) {
   return response.json();
 }
 
+test('teams cannot join after the opening round has started', async () => {
+  const room = new GameRoom(createContext(), { PLAYED_SONGS: createPlayedSongBinding() });
+  const hostToken = 'host-token';
+  await room.fetch(post('create', { code: 'ROOM1234', cardsToWin: 2, hostToken }));
+  await room.fetch(post('join', { name: 'Team A' }));
+  await room.fetch(post('join', { name: 'Team B' }));
+
+  const seed = {
+    id: 'seed-a',
+    title: 'Seed song',
+    artist: 'Artist',
+    spotifyUri: 'spotify:track:seed-a',
+    year: 1980,
+    yearSource: 'spotify-album',
+  };
+  expect((await room.fetch(post('seed', { song: seed }, hostToken))).status).toBe(200);
+
+  const lateJoin = await room.fetch(post('join', { name: 'Late team' }));
+  expect(lateJoin.status).toBe(409);
+  expect(await json(lateJoin)).toEqual({
+    error: 'Teams can only join before the seed song is revealed.',
+  });
+  expect(room.record.state.teams).toHaveLength(2);
+});
+
 test('duplicate continue requests preserve the pending host action', async () => {
   const room = new GameRoom(createContext(), { PLAYED_SONGS: createPlayedSongBinding() });
   const hostToken = 'host-token';

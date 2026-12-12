@@ -71,6 +71,18 @@ test('each team receives a distinct starting year before play begins', () => {
     .toThrow(/different release year/i);
 });
 
+test('teams cannot join after the opening round has started', () => {
+  let room = createRoomState({ id: 'room-1' });
+  room = addTeam(room, { id: 'team-a', name: 'Team A' });
+  room = addTeam(room, { id: 'team-b', name: 'Team B' });
+  room = revealSeedSong(room, song('seed-a', 1980));
+
+  expect(room.phase).toBe('lobby');
+  expect(() => addTeam(room, { id: 'team-c', name: 'Team C' }))
+    .toThrow(/before the seed song/i);
+  expect(room.teams).toHaveLength(2);
+});
+
 test('correct placements build a streak; securing commits it and ends the turn', () => {
   let room = startTurn(roomWithSeed(), song('first', 1990));
   room = submitPlacement(room, { teamId: 'team-a', insertionIndex: 1 });

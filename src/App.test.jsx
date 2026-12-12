@@ -232,8 +232,12 @@ test('host starts the browser player and skips tracks rejected as duplicates', a
   const playerCreated = vi.fn();
   const playerConnect = vi.fn();
   const playerNextTrack = vi.fn();
-  const playerPlayback = (id, uid) => ({
-    context: { uri: 'spotify:playlist:6AkPSXrefOXADb7onndgvp' },
+  const playerPlayback = (
+    id,
+    uid,
+    contextUri = 'spotify:playlist:6AkPSXrefOXADb7onndgvp'
+  ) => ({
+    context: { uri: contextUri },
     position: 0,
     track_window: {
       current_track: {
@@ -248,7 +252,11 @@ test('host starts the browser player and skips tracks rejected as duplicates', a
   });
   const duplicateTrack = playerPlayback('duplicate-track', 'entry-1');
   const nextTrackState = playerPlayback('playlist-track', 'entry-2');
-  let currentPlayback = null;
+  let currentPlayback = playerPlayback(
+    'unrelated-track',
+    'unrelated-entry',
+    'spotify:album:unrelated'
+  );
   const request = vi.fn(url => {
     if (url.endsWith('/me/player/devices')) {
       return Promise.resolve(Response.json({ devices: [{ id: 'device-1' }] }));
@@ -360,6 +368,9 @@ test('host starts the browser player and skips tracks rejected as duplicates', a
     ['https://api.spotify.com/v1/me/player/play?device_id=device-1', 'PUT'],
     ['https://api.spotify.com/v1/me/player/shuffle?state=true&device_id=device-1', 'PUT'],
   ]);
+  expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({
+    context_uri: 'spotify:playlist:6AkPSXrefOXADb7onndgvp',
+  });
 });
 
 test('host can reconnect Spotify directly from a playback authorization error', async () => {

@@ -71,7 +71,7 @@ export function createRoomState({ id, cardsToWin = 10 }) {
 }
 
 export function addTeam(room, { id, name }) {
-  if (room.phase !== 'lobby') {
+  if (room.phase !== 'lobby' || room.teams.some(team => team.timeline.some(card => card.seed))) {
     throw new Error('Teams can only join before the seed song is revealed.');
   }
   if (typeof id !== 'string' || id.length === 0 || room.teams.some(team => team.id === id)) {

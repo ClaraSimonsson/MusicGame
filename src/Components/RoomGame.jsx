@@ -637,7 +637,7 @@ function HostPlayer({
   const advanceBrowserPlayer = useCallback(async accessToken => {
     const currentState = await player.getCurrentState();
     const previousPlayback = playbackSnapshot(currentState);
-    if (previousPlayback) {
+    if (previousPlayback?.contextUri === PLAYLIST_URI) {
       await player.nextTrack();
       return waitForTrack(previousPlayback, previousPlayback.contextUri);
     }
