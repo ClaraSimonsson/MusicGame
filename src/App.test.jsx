@@ -226,6 +226,154 @@ test('host can correct a revealed year and restart in the same room', async () =
   ));
 });
 
+test('host searches and selects an additional playlist for a two-playlist mix', async () => {
+  const user = userEvent.setup();
+  const request = vi.fn().mockResolvedValue(Response.json({
+    playlists: {
+      items: [{
+        id: 'playlist-two',
+        uri: 'spotify:playlist:playlist-two',
+        name: 'Road Songs',
+        owner: { display_name: 'Listener' },
+        images: [],
+      }],
+    },
+  }));
+  vi.stubGlobal('fetch', request);
+  getSpotifyAccessToken.mockResolvedValue('spotify-token');
+  localStorage.setItem('music-game-room', JSON.stringify({
+    code: 'ROOM1234',
+    token: 'host-token',
+    role: 'host',
+  }));
+  getRoomState.mockResolvedValue({ state: lobbyState, pendingHostAction: null });
+
+  render(<App />);
+
+  expect(await screen.findByRole('heading', { name: 'Choose game playlists' })).toBeInTheDocument();
+  expect(screen.getByText('Selected (1/2)')).toBeInTheDocument();
+  await user.type(
+    screen.getByRole('searchbox', { name: 'Search public playlists or paste a Spotify playlist link' }),
+    'road'
+  );
+
+  const addButton = await screen.findByRole('button', { name: 'Add' });
+  await user.click(addButton);
+
+  expect(screen.getByText('Selected (2/2)')).toBeInTheDocument();
+  expect(screen.getAllByText('Road Songs')).toHaveLength(2);
+  const searchUrl = new URL(request.mock.calls[0][0]);
+  expect(searchUrl.searchParams.get('q')).toBe('road');
+  expect(searchUrl.searchParams.get('type')).toBe('playlist');
+  expect(JSON.parse(localStorage.getItem('music-game-playlists:ROOM1234'))).toHaveLength(2);
+});
+
+test('host starts playback from a shuffled combination of two selected playlists', async () => {
+  const user = userEvent.setup();
+  const listeners = {};
+  const trackUri = uri => ({
+    id: uri.split(':').at(-1),
+    name: uri.split(':').at(-1),
+    artists: [{ name: 'Artist' }],
+    uri,
+  });
+  let currentPlayback = null;
+  const request = vi.fn((url, options) => {
+    if (url.includes('/playlists/first/items')) {
+      return Promise.resolve(Response.json({
+        limit: 50,
+        total: 2,
+        next: null,
+        items: [
+          { item: { type: 'track', uri: 'spotify:track:first-a' } },
+          { item: { type: 'track', uri: 'spotify:track:shared' } },
+        ],
+      }));
+    }
+    if (url.includes('/playlists/second/items')) {
+      return Promise.resolve(Response.json({
+        limit: 50,
+        total: 2,
+        next: null,
+        items: [
+          { item: { type: 'track', uri: 'spotify:track:second-b' } },
+          { item: { type: 'track', uri: 'spotify:track:shared' } },
+        ],
+      }));
+    }
+    if (url.includes('/me/player/play?device_id=')) {
+      const { uris } = JSON.parse(options.body);
+      currentPlayback = {
+        context: {},
+        position: 0,
+        track_window: {
+          current_track: trackUri(uris[0]),
+          next_tracks: uris.slice(1).map(trackUri),
+        },
+      };
+    }
+    return Promise.resolve(new Response(null, { status: 204 }));
+  });
+  vi.stubGlobal('fetch', request);
+  window.Spotify = {
+    Player: class {
+      addListener(event, callback) {
+        listeners[event] = callback;
+      }
+
+      connect() {
+        listeners.ready({ device_id: 'device-1' });
+        return Promise.resolve(true);
+      }
+
+      getCurrentState() {
+        return Promise.resolve(currentPlayback);
+      }
+
+      activateElement() {
+        return Promise.resolve();
+      }
+
+      disconnect() {}
+    },
+  };
+  getSpotifyAccessToken.mockResolvedValue('spotify-token');
+  roomAction.mockResolvedValue({ state: readyState });
+  localStorage.setItem('music-game-room', JSON.stringify({
+    code: 'ROOM1234',
+    token: 'host-token',
+    role: 'host',
+  }));
+  localStorage.setItem('music-game-playlists:ROOM1234', JSON.stringify([
+    { id: 'first', uri: 'spotify:playlist:first', name: 'First mix' },
+    { id: 'second', uri: 'spotify:playlist:second', name: 'Second mix' },
+  ]));
+  getRoomState.mockResolvedValue({
+    state: {
+      ...lobbyState,
+      teams: [{ id: 'team-a', name: 'Team A', timeline: [] }],
+    },
+    pendingHostAction: null,
+  });
+
+  render(<App />);
+
+  await user.click(await screen.findByRole('button', { name: 'Connect browser player' }));
+  const startButton = await screen.findByRole('button', { name: 'Start opening song for Team A' });
+  await waitFor(() => expect(startButton).toBeEnabled());
+  await user.click(startButton);
+
+  await waitFor(() => expect(roomAction).toHaveBeenCalledWith(
+    'ROOM1234',
+    'host-token',
+    'seed',
+    expect.objectContaining({ song: expect.objectContaining({ id: currentPlayback.track_window.current_track.id }) })
+  ));
+  const playCall = request.mock.calls.find(([url]) => url.includes('/me/player/play?device_id='));
+  expect(JSON.parse(playCall[1].body).uris).toHaveLength(3);
+  expect(request.mock.calls.some(([url]) => url.includes('/shuffle?state=false'))).toBe(true);
+});
+
 test('host starts the browser player and skips tracks rejected as duplicates', async () => {
   const user = userEvent.setup();
   const listeners = {};
@@ -338,8 +486,8 @@ test('host starts the browser player and skips tracks rejected as duplicates', a
 
   render(<App />);
 
-  expect(await screen.findByRole('heading', { name: 'Connect the browser player' })).toBeInTheDocument();
-  expect(screen.getByText(/does not need playback to be started in another spotify app/i))
+  expect(await screen.findByRole('heading', { name: 'Choose game playlists' })).toBeInTheDocument();
+  expect(screen.getByText(/no separate spotify app needs to be active/i))
     .toBeInTheDocument();
   expect(request).not.toHaveBeenCalled();
   expect(playerCreated).not.toHaveBeenCalled();

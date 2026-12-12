@@ -9,6 +9,7 @@ const SCOPES = [
   'user-read-email',
   'user-read-private',
   'user-modify-playback-state',
+  'playlist-read-private',
 ];
 
 function base64Url(bytes) {

@@ -48,6 +48,25 @@ describe('startSpotifyPlaylist', () => {
     ]);
   });
 
+  it('starts a shuffled list of tracks from multiple playlists without re-shuffling it', async () => {
+    const trackUris = ['spotify:track:one', 'spotify:track:two'];
+    const request = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    await startSpotifyPlaylist({
+      accessToken: 'token',
+      deviceId: 'browser-device',
+      trackUris,
+      request,
+    });
+
+    expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({ uris: trackUris });
+    expect(request.mock.calls[1][0]).toBe(
+      'https://api.spotify.com/v1/me/player/shuffle?state=false&device_id=browser-device'
+    );
+  });
+
   it('refreshes an expired token and retries the failed request once', async () => {
     const request = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 401 }))

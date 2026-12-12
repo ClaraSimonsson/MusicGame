@@ -1,5 +1,6 @@
 const PLAYER_API = 'https://api.spotify.com/v1/me/player';
 const COMMAND_RETRIES = 3;
+const MAX_PLAYBACK_URIS = 100;
 
 export function playbackSnapshot(state) {
   if (!state?.track_window?.current_track) return null;
@@ -71,10 +72,18 @@ export async function startSpotifyPlaylist({
   accessToken,
   deviceId,
   playlistUri,
+  trackUris,
   request = fetch,
   delay = wait,
   refreshAccessToken,
 }) {
+  if (trackUris && (trackUris.length === 0 || trackUris.length > MAX_PLAYBACK_URIS)) {
+    throw new Error(`The browser player needs between 1 and ${MAX_PLAYBACK_URIS} tracks to start a mix.`);
+  }
+  if (!trackUris && !playlistUri) {
+    throw new Error('Choose a playlist or a list of tracks to start playback.');
+  }
+
   const apiRequest = createAuthenticatedRequest({
     accessToken,
     request,
@@ -86,7 +95,9 @@ export async function startSpotifyPlaylist({
     playResponse = await apiRequest(playUrl, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ context_uri: playlistUri }),
+      body: JSON.stringify(
+        trackUris ? { uris: trackUris } : { context_uri: playlistUri }
+      ),
     });
     if (playResponse.ok) break;
     if (playResponse.status !== 404 || attempt === COMMAND_RETRIES - 1) {
@@ -95,7 +106,8 @@ export async function startSpotifyPlaylist({
     await delay(300);
   }
 
-  const shuffleUrl = `${PLAYER_API}/shuffle?state=true&device_id=${encodeURIComponent(deviceId)}`;
+  const shouldShuffle = !trackUris;
+  const shuffleUrl = `${PLAYER_API}/shuffle?state=${shouldShuffle}&device_id=${encodeURIComponent(deviceId)}`;
   for (let attempt = 0; attempt < COMMAND_RETRIES; attempt += 1) {
     const response = await apiRequest(shuffleUrl, { method: 'PUT' });
     if (response.ok) return;

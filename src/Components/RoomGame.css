@@ -160,6 +160,60 @@
   color: #ded7cf;
 }
 
+.playlist-setup {
+  max-height: min(80vh, 48rem);
+  overflow: auto;
+}
+
+.playlist-results {
+  display: grid;
+  gap: 0.5rem;
+  max-height: 16rem;
+  margin: 0.75rem 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.playlist-results li,
+.selected-playlist {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem;
+  border: 1px solid #57505d;
+  border-radius: 0.5rem;
+  background: #211d24;
+}
+
+.playlist-results li span {
+  display: grid;
+  min-width: 0;
+}
+
+.playlist-results li strong,
+.playlist-results li small,
+.selected-playlist span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.playlist-results li small {
+  color: #c9c1bb;
+}
+
+.selected-playlists {
+  display: grid;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+.selected-playlists h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
 .restart-form label,
 .year-correction label {
   flex-basis: 100%;

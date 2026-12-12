@@ -11,10 +11,50 @@ import {
   playbackSnapshot,
   startSpotifyPlaylist,
 } from '../game/spotifyPlayback';
+import {
+  getMixedPlaylistTrackUris,
+  getSpotifyPlaylistDetails,
+  parseSpotifyPlaylistId,
+  searchSpotifyPlaylists,
+} from '../game/spotifyPlaylists';
 import './RoomGame.css';
 
 const SESSION_KEY = 'music-game-room';
 const PLAYLIST_URI = 'spotify:playlist:6AkPSXrefOXADb7onndgvp';
+const DEFAULT_PLAYLIST = {
+  id: '6AkPSXrefOXADb7onndgvp',
+  uri: PLAYLIST_URI,
+  name: 'Original MusicGame playlist',
+  owner: 'MusicGame',
+  imageUrl: '',
+};
+const MAX_SELECTED_PLAYLISTS = 2;
+
+function playlistStorageKey(roomCode) {
+  return `music-game-playlists:${roomCode}`;
+}
+
+function readSelectedPlaylists(roomCode) {
+  try {
+    const saved = localStorage.getItem(playlistStorageKey(roomCode));
+    if (saved === null) return [DEFAULT_PLAYLIST];
+    const playlists = JSON.parse(saved);
+    if (
+      Array.isArray(playlists) &&
+      playlists.length > 0 &&
+      playlists.length <= MAX_SELECTED_PLAYLISTS &&
+      playlists.every(playlist =>
+        typeof playlist.id === 'string' &&
+        typeof playlist.uri === 'string' &&
+        typeof playlist.name === 'string'
+      )
+    ) return playlists;
+    localStorage.removeItem(playlistStorageKey(roomCode));
+  } catch {
+    localStorage.removeItem(playlistStorageKey(roomCode));
+  }
+  return [DEFAULT_PLAYLIST];
+}
 
 function readSession() {
   try {
@@ -327,6 +367,10 @@ function HostRoom({
   const [restartBusy, setRestartBusy] = useState(false);
   const [restartError, setRestartError] = useState('');
   const [playerConnectionConfirmed, setPlayerConnectionConfirmed] = useState(Boolean(state.seedSong));
+  const [selectedPlaylists, setSelectedPlaylists] = useState(() =>
+    readSelectedPlaylists(session.code)
+  );
+  const [playlistStorageError, setPlaylistStorageError] = useState('');
   const [confirmEndRoom, setConfirmEndRoom] = useState(false);
   const [endingRoom, setEndingRoom] = useState(false);
   const [endRoomError, setEndRoomError] = useState('');
@@ -335,6 +379,16 @@ function HostRoom({
   useEffect(() => {
     if (state.seedSong) setPlayerConnectionConfirmed(true);
   }, [state.seedSong]);
+
+  const updateSelectedPlaylists = playlists => {
+    setSelectedPlaylists(playlists);
+    try {
+      localStorage.setItem(playlistStorageKey(session.code), JSON.stringify(playlists));
+      setPlaylistStorageError('');
+    } catch (storageError) {
+      setPlaylistStorageError(`Could not save the selected playlists: ${storageError.message}`);
+    }
+  };
 
   const correctYear = async (songId, year) => {
     const result = await roomAction(session.code, session.token, 'year', { songId, year });
@@ -350,6 +404,7 @@ function HostRoom({
         cardsToWin: Number(cardsToWin),
       });
       if (result.state) {
+        setPlayerConnectionConfirmed(false);
         updateState(result.state);
       }
     } catch (requestError) {
@@ -470,27 +525,17 @@ function HostRoom({
             </section>
           ) : (
             state.phase === 'lobby' && !state.seedSong && !playerConnectionConfirmed ? (
-              <section className="setup-card queue-confirmation">
-                <h2>Connect the browser player</h2>
-                <p>
-                  The game plays music directly in this browser using Spotify's Web Playback
-                  player. It does not need playback to be started in another Spotify app.
-                </p>
-                <p>
-                  This requires Spotify Premium. The browser player will start the game's playlist
-                  after you connect it.
-                </p>
-                <button
-                  className="primary-button"
-                  onClick={() => setPlayerConnectionConfirmed(true)}
-                >
-                  Connect browser player
-                </button>
-              </section>
+              <HostPlaylistPicker
+                selectedPlaylists={selectedPlaylists}
+                onChange={updateSelectedPlaylists}
+                onConnect={() => setPlayerConnectionConfirmed(true)}
+                storageError={playlistStorageError}
+              />
             ) : (
               <HostSpotify
                 session={session}
                 state={state}
+                selectedPlaylists={selectedPlaylists}
                 pendingHostAction={pendingHostAction}
                 updateState={updateState}
                 clearPendingAction={clearPendingAction}
@@ -504,9 +549,147 @@ function HostRoom({
   );
 }
 
+function HostPlaylistPicker({
+  selectedPlaylists,
+  onChange,
+  onConnect,
+  storageError,
+}) {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+
+  useEffect(() => {
+    const trimmedQuery = query.trim();
+    const playlistId = parseSpotifyPlaylistId(trimmedQuery);
+    let active = true;
+    setResults([]);
+    if (!playlistId && trimmedQuery.length < 2) {
+      setSearching(false);
+      setSearchError('');
+      return () => { active = false; };
+    }
+
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      setSearchError('');
+      try {
+        const accessToken = await getSpotifyAccessToken();
+        if (!accessToken) throw new Error('Spotify authorization expired. Reconnect Spotify.');
+        const requestOptions = {
+          refreshAccessToken: () => getSpotifyAccessToken({ forceRefresh: true }),
+        };
+        const playlists = playlistId
+          ? [await getSpotifyPlaylistDetails(playlistId, accessToken, requestOptions)]
+          : await searchSpotifyPlaylists(trimmedQuery, accessToken, requestOptions);
+        if (active) setResults(playlists);
+      } catch (requestError) {
+        if (active) setSearchError(requestError.message);
+      } finally {
+        if (active) setSearching(false);
+      }
+    }, 350);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [query]);
+
+  const togglePlaylist = playlist => {
+    if (selectedPlaylists.some(selected => selected.id === playlist.id)) {
+      onChange(selectedPlaylists.filter(selected => selected.id !== playlist.id));
+    } else if (selectedPlaylists.length < MAX_SELECTED_PLAYLISTS) {
+      onChange([...selectedPlaylists, playlist]);
+    }
+  };
+
+  return (
+    <section className="setup-card queue-confirmation playlist-setup">
+      <h2>Choose game playlists</h2>
+      <p>
+        Select one playlist or combine two. With two selected, the game mixes and shuffles up to
+        50 playable songs from each.
+      </p>
+      <label htmlFor="spotify-playlist-search">Search public playlists or paste a Spotify playlist link</label>
+      <input
+        id="spotify-playlist-search"
+        type="search"
+        value={query}
+        onChange={event => setQuery(event.target.value)}
+        placeholder="Playlist name or link"
+        autoComplete="off"
+      />
+      {searching && <p>Searching Spotify…</p>}
+      {searchError && <p className="inline-error" role="alert">{searchError}</p>}
+      {!parseSpotifyPlaylistId(query) && query.trim().length > 0 && query.trim().length < 2 && (
+        <p>Enter at least two characters to search.</p>
+      )}
+      {!searching && !searchError && results.length === 0 &&
+        (parseSpotifyPlaylistId(query) || query.trim().length >= 2) && (
+          <p>No playlists found. Try a different name or playlist link.</p>
+        )}
+      {results.length > 0 && (
+        <ul className="playlist-results">
+          {results.map(playlist => {
+            const selected = selectedPlaylists.some(item => item.id === playlist.id);
+            return (
+              <li key={playlist.id}>
+                <span>
+                  <strong>{playlist.name}</strong>
+                  <small>by {playlist.owner}</small>
+                </span>
+                <button
+                  type="button"
+                  className={selected ? 'secondary-button' : 'quiet-button'}
+                  aria-pressed={selected}
+                  disabled={!selected && selectedPlaylists.length >= MAX_SELECTED_PLAYLISTS}
+                  onClick={() => togglePlaylist(playlist)}
+                >
+                  {selected ? 'Selected' : 'Add'}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="selected-playlists">
+        <h3>Selected ({selectedPlaylists.length}/{MAX_SELECTED_PLAYLISTS})</h3>
+        {selectedPlaylists.map(playlist => (
+          <div className="selected-playlist" key={playlist.id}>
+            <span>{playlist.name}</span>
+            <button
+              type="button"
+              className="quiet-button"
+              aria-label={`Remove ${playlist.name}`}
+              onClick={() => togglePlaylist(playlist)}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+      </div>
+      {storageError && <p className="inline-error" role="alert">{storageError}</p>}
+      <p>
+        The browser player uses Spotify Premium and plays directly in this browser; no separate
+        Spotify app needs to be active.
+      </p>
+      <button
+        className="primary-button"
+        onClick={onConnect}
+        disabled={selectedPlaylists.length === 0}
+      >
+        Connect browser player
+      </button>
+    </section>
+  );
+}
+
 function HostSpotify({
   session,
   state,
+  selectedPlaylists,
   pendingHostAction,
   updateState,
   clearPendingAction,
@@ -516,6 +699,7 @@ function HostSpotify({
     <HostPlayer
       session={session}
       state={state}
+      selectedPlaylists={selectedPlaylists}
       pendingHostAction={pendingHostAction}
       updateState={updateState}
       clearPendingAction={clearPendingAction}
@@ -527,6 +711,7 @@ function HostSpotify({
 function HostPlayer({
   session,
   state,
+  selectedPlaylists,
   pendingHostAction,
   updateState,
   clearPendingAction,
@@ -538,6 +723,7 @@ function HostPlayer({
   const [queuedTrack, setQueuedTrack] = useState(null);
   const [playerError, setPlayerError] = useState('');
   const handledAction = useRef('');
+  const gamePlayback = useRef(null);
   useEffect(() => {
     let active = true;
     let sdkPlayer = null;
@@ -621,7 +807,7 @@ function HostPlayer({
     };
   }, []);
 
-  const waitForTrack = useCallback((previousPlayback, expectedContextUri) => (
+  const waitForTrack = useCallback((previousPlayback, expectedContextUri, expectedTrackUris) => (
     new Promise((resolve, reject) => {
       let settled = false;
       const finish = (callback, value) => {
@@ -632,7 +818,11 @@ function HostPlayer({
         callback(value);
       };
       const onStateChanged = currentState => {
-        if (didPlaybackAdvance(previousPlayback, currentState, expectedContextUri)) {
+        const trackUri = currentState?.track_window?.current_track?.uri;
+        if (
+          (!expectedTrackUris || expectedTrackUris.includes(trackUri)) &&
+          didPlaybackAdvance(previousPlayback, currentState, expectedContextUri)
+        ) {
           finish(resolve, currentState.track_window.current_track);
         }
       };
@@ -648,19 +838,41 @@ function HostPlayer({
   const advanceBrowserPlayer = useCallback(async accessToken => {
     const currentState = await player.getCurrentState();
     const previousPlayback = playbackSnapshot(currentState);
-    if (previousPlayback?.contextUri === PLAYLIST_URI) {
+    const currentTrackUri = currentState?.track_window?.current_track?.uri;
+    const activeGamePlayback = gamePlayback.current;
+    const isCurrentGamePlayback = activeGamePlayback && (
+      activeGamePlayback.playlistUri
+        ? previousPlayback?.contextUri === activeGamePlayback.playlistUri
+        : activeGamePlayback.trackUris.includes(currentTrackUri)
+    );
+    if (previousPlayback && isCurrentGamePlayback) {
       await player.nextTrack();
-      return waitForTrack(previousPlayback, previousPlayback.contextUri);
+      return waitForTrack(
+        previousPlayback,
+        activeGamePlayback.playlistUri,
+        activeGamePlayback.trackUris
+      );
     }
 
+    if (selectedPlaylists.length === 0) {
+      throw new Error('Select at least one playlist before starting the game.');
+    }
+    const playlistUri = selectedPlaylists.length === 1 ? selectedPlaylists[0].uri : null;
+    const trackUris = selectedPlaylists.length > 1
+      ? await getMixedPlaylistTrackUris(selectedPlaylists, accessToken, {
+        refreshAccessToken: () => getSpotifyAccessToken({ forceRefresh: true }),
+      })
+      : null;
     await startSpotifyPlaylist({
       accessToken,
       deviceId,
-      playlistUri: PLAYLIST_URI,
+      playlistUri,
+      trackUris,
       refreshAccessToken: () => getSpotifyAccessToken({ forceRefresh: true }),
     });
-    return waitForTrack(null, PLAYLIST_URI);
-  }, [player, deviceId, waitForTrack]);
+    gamePlayback.current = { playlistUri, trackUris };
+    return waitForTrack(null, playlistUri, trackUris);
+  }, [player, deviceId, waitForTrack, selectedPlaylists]);
 
   const queueNextTrack = useCallback(async action => {
     if (queuedTrack) return;
